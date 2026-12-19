@@ -25,6 +25,7 @@ type Config struct {
 	PublicURL         string   `json:"public_url"`                // fixed URL of a named/own tunnel
 	TunnelProtocol    string   `json:"tunnel_protocol,omitempty"` // force http2 | quic | auto (default: try in turn)
 	TunnelEdges       []string `json:"tunnel_edges,omitempty"`    // force these edge IP[:port]s
+	TunnelBind        string   `json:"tunnel_bind,omitempty"`     // local IP for cloudflared's edge connections, or "default"
 }
 
 func homeDir() string {

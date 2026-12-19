@@ -98,35 +98,131 @@ func dohLookup(name string) []string {
 	return nil
 }
 
-// edgeArgs returns --edge flags for a few addresses in each region.
+// edgeArgs returns --edge flags for a few addresses in each region, plus
+// --edge-bind-address when the edge is only reachable outside a VPN.
 func (t *Tunnel) edgeArgs() []string {
+	var edges []string
 	if len(t.app.cfg.TunnelEdges) > 0 {
-		var a []string
 		for _, e := range t.app.cfg.TunnelEdges {
 			if !strings.Contains(e, ":") {
 				e += ":7844"
 			}
-			a = append(a, "--edge", e)
+			edges = append(edges, e)
 		}
-		return a
+	} else {
+		for _, region := range []string{"region1.v2.argotunnel.com", "region2.v2.argotunnel.com"} {
+			ips := dohLookup(region)
+			src := "DNS-over-HTTPS"
+			if len(ips) == 0 {
+				ips, src = append([]string(nil), fallbackEdges[region]...), "built-in list"
+			}
+			rand.Shuffle(len(ips), func(i, j int) { ips[i], ips[j] = ips[j], ips[i] })
+			if len(ips) > 4 {
+				ips = ips[:4]
+			}
+			log.Printf("tunnel: %s edges from %s: %s", region, src, strings.Join(ips, ", "))
+			for _, ip := range ips {
+				edges = append(edges, ip+":7844")
+			}
+		}
 	}
 	args := []string{"--edge-ip-version", "4"}
-	for _, region := range []string{"region1.v2.argotunnel.com", "region2.v2.argotunnel.com"} {
-		ips := dohLookup(region)
-		src := "DNS-over-HTTPS"
-		if len(ips) == 0 {
-			ips, src = append([]string(nil), fallbackEdges[region]...), "built-in list"
-		}
-		rand.Shuffle(len(ips), func(i, j int) { ips[i], ips[j] = ips[j], ips[i] })
-		if len(ips) > 4 {
-			ips = ips[:4]
-		}
-		log.Printf("tunnel: %s edges from %s: %s", region, src, strings.Join(ips, ", "))
-		for _, ip := range ips {
-			args = append(args, "--edge", ip+":7844")
-		}
+	for _, e := range edges {
+		args = append(args, "--edge", e)
+	}
+	if bind := t.pickRoute(edges); bind != "" {
+		args = append(args, "--edge-bind-address", bind)
 	}
 	return args
+}
+
+// pickRoute probes TCP to the edge, first over the default route (the VPN, if
+// one is on), then from each physical network adapter. Many VPNs refuse port
+// 7844 while the plain connection allows it; binding to the adapter's address
+// sends cloudflared's traffic around the VPN. Returns "" for the default route.
+func (t *Tunnel) pickRoute(edges []string) string {
+	if b := t.app.cfg.TunnelBind; b != "" {
+		if b == "default" {
+			return ""
+		}
+		return b
+	}
+	probe := func(local string) bool {
+		d := net.Dialer{Timeout: 4 * time.Second}
+		if local != "" {
+			d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(local)}
+		}
+		for i, e := range edges {
+			if i >= 3 {
+				break
+			}
+			c, err := d.Dial("tcp4", e)
+			if err == nil {
+				c.Close()
+				return true
+			}
+			log.Printf("tunnel: probe %s via %s: %v", e, orDefault(local), err)
+		}
+		return false
+	}
+	if probe("") {
+		log.Printf("tunnel: edge reachable over the default route")
+		return ""
+	}
+	for _, ip := range physicalIPv4s() {
+		if probe(ip) {
+			log.Printf("tunnel: edge reachable from adapter address %s; binding cloudflared to it (bypasses the VPN for the tunnel only)", ip)
+			return ip
+		}
+	}
+	log.Printf("tunnel: edge not reachable by any route; trying anyway")
+	return ""
+}
+
+func orDefault(s string) string {
+	if s == "" {
+		return "default route"
+	}
+	return s
+}
+
+// physicalIPv4s lists IPv4 addresses of real network adapters, skipping VPN/TUN ones.
+func physicalIPv4s() []string {
+	skip := []string{"vpn", "tun", "tap", "wintun", "wireguard", "wg", "sing", "clash", "v2ray", "xray", "hiddify",
+		"nekoray", "outline", "zerotier", "tailscale", "loopback", "vethernet", "virtualbox", "vmware", "hyper-v", "docker", "wsl"}
+	_, fake, _ := net.ParseCIDR("198.18.0.0/15")
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
+	var out []string
+	ifs, _ := net.Interfaces()
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(ifc.Name)
+		bad := false
+		for _, k := range skip {
+			if strings.Contains(name, k) {
+				bad = true
+				break
+			}
+		}
+		if bad {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipn.IP.To4()
+			if ip == nil || ip.IsLinkLocalUnicast() || fake.Contains(ip) || cgnat.Contains(ip) {
+				continue
+			}
+			out = append(out, ip.String())
+		}
+	}
+	return out
 }
 
 func (t *Tunnel) Snapshot() (url, state, errMsg string) {
