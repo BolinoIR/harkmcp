@@ -13,6 +13,7 @@ package main
 import (
 	"bytes"
 	"context"
+	crand "crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -244,7 +245,7 @@ func (h *HarkLink) send(ctx context.Context, text string) error {
 		}
 	}
 	body := map[string]any{"timezone": localZone(), "conversationId": cid, "message": text,
-		"idempotencyKey": randomString(16)}
+		"idempotencyKey": newUUID()}
 	_, err := h.request(ctx, "POST", "/messages/send?cid="+cid, body)
 	return err
 }
@@ -255,4 +256,13 @@ func localZone() string {
 	}
 	_, off := time.Now().Zone()
 	return fmt.Sprintf("Etc/GMT%+d", -off/3600)
+}
+
+// newUUID returns a random RFC 4122 version-4 UUID (Hark requires one per send).
+func newUUID() string {
+	var b [16]byte
+	_, _ = crand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
