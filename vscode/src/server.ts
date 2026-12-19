@@ -57,6 +57,8 @@ export class ServerManager implements vscode.Disposable {
     const a = ['run', '--background', '--port', String(this.port())];
     const tunnel = c.get<string>('tunnel');
     if (tunnel === 'none') { a.push('--no-tunnel'); }
+    if (tunnel === 'ngrok') { a.push('--tunnel', 'ngrok'); }
+    if (tunnel === 'cloudflare-quick') { a.push('--tunnel', 'quick'); }
     const proto = c.get<string>('tunnelProtocol');
     if (proto && proto !== 'automatic') { a.push('--tunnel-protocol', proto); }
     if (tunnel === 'cloudflare-named' && c.get<string>('tunnelName')) { a.push('--tunnel-name', c.get<string>('tunnelName')!); }

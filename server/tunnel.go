@@ -304,6 +304,33 @@ func (t *Tunnel) Run(ctx context.Context) {
 		return
 	}
 	backoff := 2 * time.Second
+	if cfg.Tunnel == "ngrok" {
+		for ctx.Err() == nil {
+			exe, err := findNgrok()
+			if err != nil {
+				t.set("", "error", err.Error())
+				log.Printf("tunnel: %v", err)
+				sleepCtx(ctx, 30*time.Second)
+				continue
+			}
+			started := time.Now()
+			t.runNgrokOnce(ctx, exe)
+			if ctx.Err() != nil {
+				return
+			}
+			if time.Since(started) > 2*time.Minute {
+				backoff = 2 * time.Second
+			}
+			_, _, e := t.Snapshot()
+			t.set("", "reconnecting", e)
+			log.Printf("tunnel: ngrok exited, restarting in %s", backoff)
+			sleepCtx(ctx, backoff)
+			if backoff < time.Minute {
+				backoff *= 2
+			}
+		}
+		return
+	}
 	for ctx.Err() == nil {
 		exe, err := findCloudflared()
 		if err != nil {

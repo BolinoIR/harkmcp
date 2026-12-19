@@ -156,7 +156,7 @@
           <div class="txt">harkmcp is ${running ? 'running' : 'not running'}<small>${running ? 'Version ' + esc(status.version) + ', in the background' : 'Start it to continue'}</small></div>
           ${running ? '' : '<button class="btn" data-act="start">Start</button>'}</div>
         <div class="step ${tunnelOk ? 'done' : ''}"><span class="n">${tunnelOk ? I.check : '2'}</span>
-          <div class="txt">Public address<small>${url ? `<code>${esc(url)}</code>` : running ? 'Opening a Cloudflare tunnel…' : 'Waiting for the server'}</small></div>
+          <div class="txt">Public address<small>${url ? `<code>${esc(url)}</code>` : running ? 'Opening the tunnel…' : 'Waiting for the server'}</small></div>
           ${url ? `<button class="btn secondary" data-act="copy-url">Copy</button>` : ''}</div>
         <div class="step"><span class="n">3</span>
           <div class="txt">Connect Hark<small>Paste the setup message to Hark, then the token into Hark's secure form.</small></div>

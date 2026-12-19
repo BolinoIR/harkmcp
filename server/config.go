@@ -20,7 +20,9 @@ type Config struct {
 	AllowInputControl bool     `json:"allow_input_control"`
 	AllowScreenshots  bool     `json:"allow_screenshots"`
 	MaxOutputChars    int      `json:"max_output_chars"`
-	Tunnel            string   `json:"tunnel"`                    // quick | named | none
+	Tunnel            string   `json:"tunnel"`                    // quick | named | ngrok | none
+	NgrokAuthtoken    string   `json:"ngrok_authtoken,omitempty"` // from dashboard.ngrok.com
+	NgrokDomain       string   `json:"ngrok_domain,omitempty"`    // your free static domain, e.g. name.ngrok-free.app
 	TunnelName        string   `json:"tunnel_name"`               // for named
 	PublicURL         string   `json:"public_url"`                // fixed URL of a named/own tunnel
 	TunnelProtocol    string   `json:"tunnel_protocol,omitempty"` // force http2 | quic | auto (default: try in turn)

@@ -75,6 +75,21 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
       await copy(text, 'Copied — paste it to Hark');
       chat.pushState();
     }),
+    vscode.commands.registerCommand('harkmcp.setupNgrok', async () => {
+      const token = await vscode.window.showInputBox({ title: 'Hark: ngrok authtoken', password: true, ignoreFocusOut: true,
+        prompt: 'From dashboard.ngrok.com → Your Authtoken', validateInput: v => v.trim().length < 20 ? 'That doesn\u2019t look like an authtoken' : undefined });
+      if (!token) { return; }
+      const domain = await vscode.window.showInputBox({ title: 'Hark: ngrok domain', ignoreFocusOut: true,
+        value: cfg().get<string>('ngrokDomain') || '', prompt: 'Your free static domain from dashboard.ngrok.com → Domains (e.g. name.ngrok-free.app). Leave empty for a random URL.' });
+      if (domain === undefined) { return; }
+      try {
+        await server.run(domain.trim() ? ['ngrok', token.trim(), domain.trim()] : ['ngrok', token.trim()]);
+        await cfg().update('ngrokDomain', domain.trim(), vscode.ConfigurationTarget.Global);
+        await cfg().update('tunnel', 'ngrok', vscode.ConfigurationTarget.Global);
+        await server.restart();
+        vscode.window.showInformationMessage('Hark: ngrok is set up. The tunnel is starting.');
+      } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
+    }),
     vscode.commands.registerCommand('harkmcp.connect', () => vscode.commands.executeCommand('harkmcp.copySetup')),
     vscode.commands.registerCommand('harkmcp.rotateToken', async () => {
       const ok = await vscode.window.showWarningMessage('Issue a new token?', { modal: true,

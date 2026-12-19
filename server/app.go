@@ -74,14 +74,17 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// fromTunnel: cloudflared connects from 127.0.0.1 too, but it adds Cf-* headers.
+// fromTunnel: cloudflared and ngrok connect from 127.0.0.1 too, but they add
+// Cf-*, Ngrok-* or X-Forwarded-* headers. The bridge never accepts those.
 func fromTunnel(r *http.Request) bool {
 	for k := range r.Header {
-		if strings.HasPrefix(strings.ToLower(k), "cf-") {
+		k = strings.ToLower(k)
+		if strings.HasPrefix(k, "cf-") || strings.HasPrefix(k, "ngrok-") ||
+			strings.HasPrefix(k, "x-forwarded-") || k == "forwarded" || k == "x-real-ip" {
 			return true
 		}
 	}
-	return false
+	return r.Host != "" && !strings.HasPrefix(r.Host, "127.0.0.1") && !strings.HasPrefix(r.Host, "localhost") && !strings.HasPrefix(r.Host, "[::1]")
 }
 
 func (a *App) bridgeAuth(next func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {

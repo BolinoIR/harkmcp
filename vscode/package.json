@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -106,6 +106,12 @@
         "command": "harkmcp.openSettings",
         "title": "Settings",
         "category": "Hark"
+      },
+      {
+        "command": "harkmcp.setupNgrok",
+        "title": "Set Up ngrok Tunnel",
+        "category": "Hark",
+        "icon": "$(globe)"
       }
     ],
     "menus": {
@@ -139,13 +145,15 @@
           "enum": [
             "cloudflare-quick",
             "cloudflare-named",
+            "ngrok",
             "none"
           ],
           "default": "cloudflare-quick",
           "enumDescriptions": [
             "Free trycloudflare.com URL, changes each start.",
             "Your own named Cloudflare tunnel with a fixed hostname (set harkmcp.tunnelName).",
-            "No tunnel; bring your own (Tailscale Funnel, ngrok, port forward) and set harkmcp.publicUrl."
+            "ngrok over normal HTTPS: works through VPNs and filters that block Cloudflare; free fixed domain. Run \"Hark: Set Up ngrok\".",
+            "No tunnel; bring your own and set harkmcp.publicUrl."
           ],
           "description": "How Hark reaches this computer."
         },
@@ -202,6 +210,11 @@
           ],
           "default": "automatic",
           "markdownDescription": "How cloudflared reaches Cloudflare. **automatic** tries HTTP/2 with built-in edge addresses first (works behind VPNs with fake-ip DNS), then QUIC, then cloudflared's own DNS lookup."
+        },
+        "harkmcp.ngrokDomain": {
+          "type": "string",
+          "default": "",
+          "description": "Your free ngrok static domain (e.g. name.ngrok-free.app). The authtoken is kept in ~/.harkmcp/config.json, set with \"Hark: Set Up ngrok\"."
         }
       }
     }

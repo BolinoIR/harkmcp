@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.2.2"
+var version = "0.3.0"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 
@@ -30,6 +30,8 @@ Usage:
       --public-url URL        the https address of your own/named tunnel
       --tunnel-name NAME      run this named Cloudflare tunnel instead of a quick one
       --tunnel-protocol P     force http2, quic or auto (default: try each in turn)
+      --tunnel KIND           quick (Cloudflare, default), named, ngrok, none
+  harkmcp ngrok TOKEN [DOMAIN]  use ngrok (works through VPNs; free fixed domain)
       --read-only             Hark can look but not change anything
       --root DIR              only allow files under DIR (repeatable)
       --no-shell --no-input --no-screenshots
@@ -98,6 +100,19 @@ func main() {
 			fatal("%v", err)
 		}
 		fmt.Printf("Start with Windows: %v\n", autostartEnabled())
+	case "ngrok":
+		if len(args) < 1 {
+			fatal("usage: harkmcp ngrok <authtoken> [domain]")
+		}
+		cfg.NgrokAuthtoken = strings.TrimSpace(args[0])
+		if len(args) > 1 {
+			cfg.NgrokDomain = strings.TrimSpace(args[1])
+		}
+		cfg.Tunnel = "ngrok"
+		if err := cfg.save(); err != nil {
+			fatal("%v", err)
+		}
+		fmt.Println("ngrok saved; harkmcp will use it from the next start.")
 	case "version", "--version", "-v":
 		fmt.Println("harkmcp", version)
 	case "help", "-h", "--help":
@@ -133,6 +148,7 @@ func run(cfg *Config, args []string) {
 	publicURL := fs.String("public-url", "", "")
 	tunnelName := fs.String("tunnel-name", "", "")
 	tunnelProto := fs.String("tunnel-protocol", "", "")
+	tunnelKind := fs.String("tunnel", "", "")
 	readOnly := fs.Bool("read-only", false, "")
 	noShell := fs.Bool("no-shell", false, "")
 	noInput := fs.Bool("no-input", false, "")
@@ -151,6 +167,9 @@ func run(cfg *Config, args []string) {
 	}
 	if *publicURL != "" {
 		cfg.PublicURL = *publicURL
+	}
+	if *tunnelKind != "" {
+		cfg.Tunnel = *tunnelKind
 	}
 	if *tunnelProto != "" {
 		cfg.TunnelProtocol = *tunnelProto
