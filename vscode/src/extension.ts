@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { readConfig } from './server';
 import { Bridge } from './bridge';
 import { ChatView } from './chatView';
 import { ServerManager } from './server';
@@ -104,6 +105,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }),
     vscode.workspace.onDidChangeConfiguration(async e => {
       if (e.affectsConfiguration('harkmcp.confirmCommands')) { void bridge.hello().catch(() => undefined); }
+      if (e.affectsConfiguration('harkmcp.tunnel') && cfg().get<string>('tunnel') === 'ngrok' && !(readConfig() as any)?.ngrok_authtoken) {
+        void vscode.commands.executeCommand('harkmcp.setupNgrok');
+        return;
+      }
       const restartKeys = ['port', 'tunnel', 'tunnelName', 'publicUrl', 'readOnly', 'allowInputControl', 'allowScreenshots', 'allowedFolders', 'serverPath'];
       if (restartKeys.some(k => e.affectsConfiguration(`harkmcp.${k}`)) && bridge.connected) {
         const p = await vscode.window.showInformationMessage('Hark: restart the server to apply the new settings?', 'Restart');

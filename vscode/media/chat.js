@@ -157,7 +157,7 @@
           ${running ? '' : '<button class="btn" data-act="start">Start</button>'}</div>
         <div class="step ${tunnelOk ? 'done' : ''}"><span class="n">${tunnelOk ? I.check : '2'}</span>
           <div class="txt">Public address<small>${url ? `<code>${esc(url)}</code>` : running ? 'Opening the tunnel…' : 'Waiting for the server'}</small></div>
-          ${url ? `<button class="btn secondary" data-act="copy-url">Copy</button>` : ''}</div>
+          ${url ? `<button class="btn secondary" data-act="copy-url">Copy</button>` : running ? `<button class="btn secondary" data-act="ngrok" title="Use ngrok when Cloudflare's tunnel is blocked">Use ngrok</button>` : ''}</div>
         <div class="step"><span class="n">3</span>
           <div class="txt">Connect Hark<small>Paste the setup message to Hark, then the token into Hark's secure form.</small></div>
           <div style="display:flex;flex-direction:column;gap:5px"><button class="btn" data-act="copy-setup" ${url ? '' : 'disabled'}>Copy message</button>
