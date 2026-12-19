@@ -20,9 +20,11 @@ type Config struct {
 	AllowInputControl bool     `json:"allow_input_control"`
 	AllowScreenshots  bool     `json:"allow_screenshots"`
 	MaxOutputChars    int      `json:"max_output_chars"`
-	Tunnel            string   `json:"tunnel"`      // quick | named | none
-	TunnelName        string   `json:"tunnel_name"` // for named
-	PublicURL         string   `json:"public_url"`  // fixed URL of a named/own tunnel
+	Tunnel            string   `json:"tunnel"`                    // quick | named | none
+	TunnelName        string   `json:"tunnel_name"`               // for named
+	PublicURL         string   `json:"public_url"`                // fixed URL of a named/own tunnel
+	TunnelProtocol    string   `json:"tunnel_protocol,omitempty"` // force http2 | quic | auto (default: try in turn)
+	TunnelEdges       []string `json:"tunnel_edges,omitempty"`    // force these edge IP[:port]s
 }
 
 func homeDir() string {

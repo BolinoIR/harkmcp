@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.2.0"
+var version = "0.2.1"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 
@@ -29,6 +29,7 @@ Usage:
       --no-tunnel             don't start a tunnel (use your own; see --public-url)
       --public-url URL        the https address of your own/named tunnel
       --tunnel-name NAME      run this named Cloudflare tunnel instead of a quick one
+      --tunnel-protocol P     force http2, quic or auto (default: try each in turn)
       --read-only             Hark can look but not change anything
       --root DIR              only allow files under DIR (repeatable)
       --no-shell --no-input --no-screenshots
@@ -131,6 +132,7 @@ func run(cfg *Config, args []string) {
 	noTunnel := fs.Bool("no-tunnel", false, "")
 	publicURL := fs.String("public-url", "", "")
 	tunnelName := fs.String("tunnel-name", "", "")
+	tunnelProto := fs.String("tunnel-protocol", "", "")
 	readOnly := fs.Bool("read-only", false, "")
 	noShell := fs.Bool("no-shell", false, "")
 	noInput := fs.Bool("no-input", false, "")
@@ -149,6 +151,9 @@ func run(cfg *Config, args []string) {
 	}
 	if *publicURL != "" {
 		cfg.PublicURL = *publicURL
+	}
+	if *tunnelProto != "" {
+		cfg.TunnelProtocol = *tunnelProto
 	}
 	if *tunnelName != "" {
 		cfg.Tunnel, cfg.TunnelName = "named", *tunnelName

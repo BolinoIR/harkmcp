@@ -57,6 +57,8 @@ export class ServerManager implements vscode.Disposable {
     const a = ['run', '--background', '--port', String(this.port())];
     const tunnel = c.get<string>('tunnel');
     if (tunnel === 'none') { a.push('--no-tunnel'); }
+    const proto = c.get<string>('tunnelProtocol');
+    if (proto && proto !== 'automatic') { a.push('--tunnel-protocol', proto); }
     if (tunnel === 'cloudflare-named' && c.get<string>('tunnelName')) { a.push('--tunnel-name', c.get<string>('tunnelName')!); }
     if (c.get<string>('publicUrl')) { a.push('--public-url', c.get<string>('publicUrl')!); }
     if (c.get<boolean>('readOnly')) { a.push('--read-only'); }
@@ -68,7 +70,14 @@ export class ServerManager implements vscode.Disposable {
 
   /** Start harkmcp if it isn't running. Resolves once it answers (or fails). */
   async start(): Promise<boolean> {
-    if (await this.status()) { return true; }
+    const running = await this.status();
+    const mine = (this.ctx.extension.packageJSON as { version: string }).version;
+    if (running && running.version === mine) { return true; }
+    if (running) {
+      // An older harkmcp from a previous install is still running: replace it.
+      this.log.info(`harkmcp ${running.version} is running; replacing it with ${mine}`);
+      await this.stop();
+    }
     const exe = this.executable();
     if (!exe) {
       const pick = await vscode.window.showErrorMessage(

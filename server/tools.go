@@ -274,7 +274,9 @@ func (a *App) vscode(kind string, payload map[string]any, timeout time.Duration)
 
 func (a *App) addVSCodeTools() {
 	addTool(a, "vscode_state", "What the user has open in VS Code: workspace folders, active file, cursor, selected text, open tabs, problem counts.", permRead,
-		func(ctx context.Context, in NoArgs) (any, error) { return a.vscode("editor_state", nil, 20*time.Second) })
+		func(ctx context.Context, in NoArgs) (any, error) {
+			return a.vscode("editor_state", nil, 20*time.Second)
+		})
 	addTool(a, "vscode_diagnostics", "Errors and warnings VS Code shows, for one file or the whole workspace.", permRead,
 		func(ctx context.Context, in VSPathIn) (any, error) {
 			p := ""

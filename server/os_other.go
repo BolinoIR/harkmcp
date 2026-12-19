@@ -67,15 +67,17 @@ func notify(title, message string) error {
 	return exec.Command("notify-send", title, message).Run()
 }
 
-func listWindows() (any, error)                              { return nil, errUnsupported }
-func focusWindow(string) (string, error)                     { return "", errUnsupported }
-func windowRect(string) (image.Rectangle, string, error)     { return image.Rectangle{}, "", errUnsupported }
-func mouseMove(int, int) error                               { return errUnsupported }
-func mouseClick(string, int) error                           { return errUnsupported }
-func mouseDrag(int, int, int, int) error                     { return errUnsupported }
-func mouseScroll(int) error                                  { return errUnsupported }
-func typeText(string) error                                  { return errUnsupported }
-func pressKeys([]string) error                               { return errUnsupported }
+func listWindows() (any, error)          { return nil, errUnsupported }
+func focusWindow(string) (string, error) { return "", errUnsupported }
+func windowRect(string) (image.Rectangle, string, error) {
+	return image.Rectangle{}, "", errUnsupported
+}
+func mouseMove(int, int) error           { return errUnsupported }
+func mouseClick(string, int) error       { return errUnsupported }
+func mouseDrag(int, int, int, int) error { return errUnsupported }
+func mouseScroll(int) error              { return errUnsupported }
+func typeText(string) error              { return errUnsupported }
+func pressKeys([]string) error           { return errUnsupported }
 
 func startBackground(args []string) error {
 	exe, err := os.Executable()

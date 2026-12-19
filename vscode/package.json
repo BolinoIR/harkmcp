@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -191,6 +191,17 @@
           "type": "boolean",
           "default": true,
           "description": "Pop a notification when Hark writes and the chat is hidden."
+        },
+        "harkmcp.tunnelProtocol": {
+          "type": "string",
+          "enum": [
+            "automatic",
+            "http2",
+            "quic",
+            "auto"
+          ],
+          "default": "automatic",
+          "markdownDescription": "How cloudflared reaches Cloudflare. **automatic** tries HTTP/2 with built-in edge addresses first (works behind VPNs with fake-ip DNS), then QUIC, then cloudflared's own DNS lookup."
         }
       }
     }

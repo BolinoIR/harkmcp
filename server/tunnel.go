@@ -6,9 +6,12 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,7 +32,101 @@ type Tunnel struct {
 	state string // starting | online | reconnecting | off | error
 	err   string
 	cmd   *exec.Cmd
-	proto string // auto, or http2 when QUIC (UDP 7844) is blocked
+	proto string // protocol of the current attempt
+	edges string // "static" (IPs passed with --edge) or "dns" (cloudflared's own SRV lookup)
+	try   int
+}
+
+// Ways to reach Cloudflare's edge, tried in turn until one connects.
+// HTTP/2 over TCP 7844 first: QUIC (UDP) is dropped on many networks and VPNs.
+// Static edge IPs first: VPNs in TUN mode with "fake-ip" DNS (sing-box, Clash,
+// v2rayN, Hiddify...) cannot answer the SRV lookup cloudflared does for
+// _v2-origintunneld._tcp.argotunnel.com, so cloudflared quits with
+// "lookup argotunnel.com: no such host". Passing the edge IPs skips that lookup.
+var tunnelAttempts = []struct{ proto, edges string }{
+	{"http2", "static"},
+	{"http2", "static"},
+	{"quic", "static"},
+	{"http2", "dns"},
+	{"auto", "dns"},
+}
+
+// Known Cloudflare tunnel edge addresses (region1 / region2.v2.argotunnel.com),
+// used when DNS-over-HTTPS can't refresh them.
+var fallbackEdges = map[string][]string{
+	"region1.v2.argotunnel.com": {"198.41.192.7", "198.41.192.27", "198.41.192.37", "198.41.192.47", "198.41.192.57", "198.41.192.67", "198.41.192.77", "198.41.192.107", "198.41.192.167", "198.41.192.227"},
+	"region2.v2.argotunnel.com": {"198.41.200.13", "198.41.200.23", "198.41.200.33", "198.41.200.43", "198.41.200.53", "198.41.200.63", "198.41.200.73", "198.41.200.113", "198.41.200.193", "198.41.200.233"},
+}
+
+// dohLookup resolves an A record over HTTPS (port 443), which works where
+// plain DNS is filtered or faked. Addresses are IPs, so no DNS is needed to reach them.
+func dohLookup(name string) []string {
+	urls := []string{
+		"https://1.1.1.1/dns-query?type=A&name=" + name,
+		"https://8.8.8.8/resolve?type=A&name=" + name,
+		"https://1.0.0.1/dns-query?type=A&name=" + name,
+	}
+	client := &http.Client{Timeout: 6 * time.Second}
+	for _, u := range urls {
+		req, _ := http.NewRequest("GET", u, nil)
+		req.Header.Set("Accept", "application/dns-json")
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		var d struct {
+			Answer []struct {
+				Type int    `json:"type"`
+				Data string `json:"data"`
+			}
+		}
+		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&d)
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+		var ips []string
+		for _, a := range d.Answer {
+			if a.Type == 1 && net.ParseIP(a.Data) != nil {
+				ips = append(ips, a.Data)
+			}
+		}
+		if len(ips) > 0 {
+			return ips
+		}
+	}
+	return nil
+}
+
+// edgeArgs returns --edge flags for a few addresses in each region.
+func (t *Tunnel) edgeArgs() []string {
+	if len(t.app.cfg.TunnelEdges) > 0 {
+		var a []string
+		for _, e := range t.app.cfg.TunnelEdges {
+			if !strings.Contains(e, ":") {
+				e += ":7844"
+			}
+			a = append(a, "--edge", e)
+		}
+		return a
+	}
+	args := []string{"--edge-ip-version", "4"}
+	for _, region := range []string{"region1.v2.argotunnel.com", "region2.v2.argotunnel.com"} {
+		ips := dohLookup(region)
+		src := "DNS-over-HTTPS"
+		if len(ips) == 0 {
+			ips, src = append([]string(nil), fallbackEdges[region]...), "built-in list"
+		}
+		rand.Shuffle(len(ips), func(i, j int) { ips[i], ips[j] = ips[j], ips[i] })
+		if len(ips) > 4 {
+			ips = ips[:4]
+		}
+		log.Printf("tunnel: %s edges from %s: %s", region, src, strings.Join(ips, ", "))
+		for _, ip := range ips {
+			args = append(args, "--edge", ip+":7844")
+		}
+	}
+	return args
 }
 
 func (t *Tunnel) Snapshot() (url, state, errMsg string) {
@@ -120,18 +217,24 @@ func (t *Tunnel) Run(ctx context.Context) {
 			continue
 		}
 		started := time.Now()
-		if t.proto == "" {
-			t.proto = "auto"
+		at := tunnelAttempts[t.try%len(tunnelAttempts)]
+		t.proto, t.edges = at.proto, at.edges
+		if p := cfg.TunnelProtocol; p != "" {
+			t.proto = p
 		}
+		log.Printf("tunnel: attempt %d: protocol %s, edge %s", t.try+1, t.proto, t.edges)
 		wentOnline := t.runOnce(ctx, exe)
-		if !wentOnline {
-			// Never connected: networks that block QUIC need HTTP/2 over TCP 443/7844. Alternate.
-			if t.proto == "auto" {
-				t.proto = "http2"
-			} else {
-				t.proto = "auto"
+		if wentOnline {
+			t.try = 0 // what worked is tried first next time
+			for i, a := range tunnelAttempts {
+				if a.proto == t.proto && a.edges == t.edges {
+					t.try = i
+					break
+				}
 			}
-			log.Printf("tunnel: never connected; next try uses --protocol %s", t.proto)
+		} else {
+			t.try++
+			log.Printf("tunnel: never connected; trying another way to reach Cloudflare")
 		}
 		if ctx.Err() != nil {
 			return
@@ -152,11 +255,14 @@ func (t *Tunnel) Run(ctx context.Context) {
 func (t *Tunnel) runOnce(ctx context.Context, exe string) (wentOnline bool) {
 	cfg := t.app.cfg
 	local := fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
-	var args []string
+	args := []string{"tunnel", "--no-autoupdate", "--no-prechecks", "--protocol", t.proto}
+	if t.edges == "static" {
+		args = append(args, t.edgeArgs()...)
+	}
 	if cfg.Tunnel == "named" && cfg.TunnelName != "" {
-		args = []string{"tunnel", "--no-autoupdate", "--protocol", t.proto, "run", "--url", local, cfg.TunnelName}
+		args = append(args, "run", "--url", local, cfg.TunnelName)
 	} else {
-		args = []string{"tunnel", "--no-autoupdate", "--protocol", t.proto, "--url", local}
+		args = append(args, "--url", local)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -209,7 +315,10 @@ func (t *Tunnel) runOnce(ctx context.Context, exe string) (wentOnline bool) {
 			}
 			wentOnline = true
 		}
-		if strings.Contains(line, "ERR") && strings.Contains(line, "failed") {
+		if strings.Contains(line, "no such host") && strings.Contains(line, "argotunnel") {
+			u, s, _ := t.Snapshot()
+			t.set(u, s, "DNS can't resolve Cloudflare's tunnel servers (VPN fake-ip DNS?); retrying with built-in edge addresses")
+		} else if strings.Contains(line, "ERR") && strings.Contains(line, "failed") {
 			u, s, _ := t.Snapshot()
 			t.set(u, s, truncate(line, 300))
 		}
