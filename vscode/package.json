@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -112,6 +112,18 @@
         "title": "Set Up ngrok Tunnel",
         "category": "Hark",
         "icon": "$(globe)"
+      },
+      {
+        "command": "harkmcp.linkHark",
+        "title": "Link Hark Chat (notify Hark when I reply)",
+        "category": "Hark",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "harkmcp.toggleHarkNotify",
+        "title": "Turn Hark Chat Notifications On/Off",
+        "category": "Hark",
+        "icon": "$(bell-slash)"
       }
     ],
     "menus": {

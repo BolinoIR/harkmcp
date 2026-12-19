@@ -24,6 +24,7 @@ type App struct {
 	server  *mcp.Server
 	started time.Time
 	cancel  context.CancelFunc
+	hark    *HarkLink
 }
 
 func (a *App) publicURL() string {
@@ -37,22 +38,23 @@ func (a *App) publicURL() string {
 }
 
 type Status struct {
-	Version     string `json:"version"`
-	PID         int    `json:"pid"`
-	Port        int    `json:"port"`
-	URL         string `json:"url"`
-	Tunnel      string `json:"tunnel"`
-	TunnelError string `json:"tunnel_error,omitempty"`
-	Started     string `json:"started"`
-	Executable  string `json:"executable"`
-	ReadOnly    bool   `json:"read_only"`
+	Version     string         `json:"version"`
+	PID         int            `json:"pid"`
+	Port        int            `json:"port"`
+	URL         string         `json:"url"`
+	Tunnel      string         `json:"tunnel"`
+	TunnelError string         `json:"tunnel_error,omitempty"`
+	Started     string         `json:"started"`
+	Executable  string         `json:"executable"`
+	ReadOnly    bool           `json:"read_only"`
+	HarkLink    map[string]any `json:"hark_link,omitempty"`
 }
 
 func (a *App) status() Status {
 	_, state, e := a.tunnel.Snapshot()
 	exe, _ := os.Executable()
 	return Status{Version: version, PID: os.Getpid(), Port: a.cfg.Port, URL: a.publicURL(), Tunnel: state,
-		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly}
+		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly, HarkLink: a.hark.Snapshot()}
 }
 
 func (a *App) writeStatus() {
@@ -178,7 +180,59 @@ func (a *App) routes() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "empty"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "event": b.Add(Event{Role: "user", Text: text})})
+		ev := b.Add(Event{Role: "user", Text: text})
+		a.hark.Kick()
+		writeJSON(w, 200, map[string]any{"ok": true, "event": ev})
+	}))
+	mux.HandleFunc("GET /bridge/hark/conversations", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		if s := r.Header.Get("X-Hark-Session"); s != "" {
+			a.cfg.HarkSession = s
+		}
+		convs, err := a.hark.Conversations(r.Context())
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"conversations": convs})
+	}))
+	mux.HandleFunc("POST /bridge/hark/link", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Session      *string `json:"session"`
+			Conversation *string `json:"conversation"`
+			Title        *string `json:"title"`
+			Enabled      *bool   `json:"enabled"`
+			Text         *string `json:"text"`
+			Test         bool    `json:"test"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		c := a.cfg
+		if body.Session != nil {
+			c.HarkSession = strings.TrimSpace(*body.Session)
+		}
+		if body.Conversation != nil {
+			c.HarkConversation = *body.Conversation
+		}
+		if body.Title != nil {
+			c.HarkConversationTitle = *body.Title
+		}
+		if body.Enabled != nil {
+			c.HarkNotify = *body.Enabled
+		}
+		if body.Text != nil {
+			c.HarkNotifyText = *body.Text
+		}
+		if err := c.save(); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		if body.Test {
+			if err := a.hark.send(r.Context(), "harkmcp is linked: I'll write “check messages” here when you reply in VS Code."); err != nil {
+				writeJSON(w, 502, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		a.writeStatus()
+		writeJSON(w, 200, map[string]any{"ok": true, "hark_link": a.hark.Snapshot()})
 	}))
 	mux.HandleFunc("GET /bridge/requests", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"requests": b.TakeRequests(25 * time.Second)})

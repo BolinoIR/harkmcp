@@ -36,12 +36,16 @@ export class Bridge implements vscode.Disposable {
     return { 'x-harkmcp-bridge': readConfig()?.bridge_key || '', 'content-type': 'application/json' };
   }
 
-  async call<T = any>(p: string, body?: unknown, timeoutMs = 10_000): Promise<T> {
+  async call<T = any>(p: string, body?: unknown, timeoutMs = 10_000, extra?: Record<string, string>): Promise<T> {
     const r = await fetch(`http://127.0.0.1:${this.port()}${p}`, {
-      method: body === undefined ? 'GET' : 'POST', headers: this.headers(),
+      method: body === undefined ? 'GET' : 'POST', headers: { ...this.headers(), ...(extra || {}) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!r.ok) { throw new Error(`${p}: HTTP ${r.status}`); }
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { const j: any = await r.json(); if (j?.error) { msg = j.error; } } catch { /* not json */ }
+      throw new Error(msg);
+    }
     return r.json() as Promise<T>;
   }
 

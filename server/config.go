@@ -10,24 +10,29 @@ import (
 
 // Config lives in ~/.harkmcp/config.json (HARKMCP_HOME overrides the folder).
 type Config struct {
-	Token             string   `json:"token"`      // what Hark sends: Authorization: Bearer <token>
-	BridgeKey         string   `json:"bridge_key"` // what the VS Code extension sends, local only
-	Host              string   `json:"host"`
-	Port              int      `json:"port"`
-	AllowedRoots      []string `json:"allowed_roots"`
-	ReadOnly          bool     `json:"read_only"`
-	AllowShell        bool     `json:"allow_shell"`
-	AllowInputControl bool     `json:"allow_input_control"`
-	AllowScreenshots  bool     `json:"allow_screenshots"`
-	MaxOutputChars    int      `json:"max_output_chars"`
-	Tunnel            string   `json:"tunnel"`                    // quick | named | ngrok | none
-	NgrokAuthtoken    string   `json:"ngrok_authtoken,omitempty"` // from dashboard.ngrok.com
-	NgrokDomain       string   `json:"ngrok_domain,omitempty"`    // your free static domain, e.g. name.ngrok-free.app
-	TunnelName        string   `json:"tunnel_name"`               // for named
-	PublicURL         string   `json:"public_url"`                // fixed URL of a named/own tunnel
-	TunnelProtocol    string   `json:"tunnel_protocol,omitempty"` // force http2 | quic | auto (default: try in turn)
-	TunnelEdges       []string `json:"tunnel_edges,omitempty"`    // force these edge IP[:port]s
-	TunnelBind        string   `json:"tunnel_bind,omitempty"`     // local IP for cloudflared's edge connections, or "default"
+	Token                 string   `json:"token"`      // what Hark sends: Authorization: Bearer <token>
+	BridgeKey             string   `json:"bridge_key"` // what the VS Code extension sends, local only
+	Host                  string   `json:"host"`
+	Port                  int      `json:"port"`
+	AllowedRoots          []string `json:"allowed_roots"`
+	ReadOnly              bool     `json:"read_only"`
+	AllowShell            bool     `json:"allow_shell"`
+	AllowInputControl     bool     `json:"allow_input_control"`
+	AllowScreenshots      bool     `json:"allow_screenshots"`
+	MaxOutputChars        int      `json:"max_output_chars"`
+	Tunnel                string   `json:"tunnel"`                            // quick | named | ngrok | none
+	NgrokAuthtoken        string   `json:"ngrok_authtoken,omitempty"`         // from dashboard.ngrok.com
+	NgrokDomain           string   `json:"ngrok_domain,omitempty"`            // your free static domain, e.g. name.ngrok-free.app
+	HarkSession           string   `json:"hark_session,omitempty"`            // __Secure-hark.session_token (Hark chat link)
+	HarkConversation      string   `json:"hark_conversation,omitempty"`       // conversation/Project id to notify; empty = main chat
+	HarkConversationTitle string   `json:"hark_conversation_title,omitempty"` //
+	HarkNotify            bool     `json:"hark_notify,omitempty"`             // send a nudge when the user writes in VS Code
+	HarkNotifyText        string   `json:"hark_notify_text,omitempty"`        // default "check messages"
+	TunnelName            string   `json:"tunnel_name"`                       // for named
+	PublicURL             string   `json:"public_url"`                        // fixed URL of a named/own tunnel
+	TunnelProtocol        string   `json:"tunnel_protocol,omitempty"`         // force http2 | quic | auto (default: try in turn)
+	TunnelEdges           []string `json:"tunnel_edges,omitempty"`            // force these edge IP[:port]s
+	TunnelBind            string   `json:"tunnel_bind,omitempty"`             // local IP for cloudflared's edge connections, or "default"
 }
 
 func homeDir() string {

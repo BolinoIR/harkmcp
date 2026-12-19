@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.3.1"
+var version = "0.4.0"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 
@@ -222,6 +222,7 @@ func run(cfg *Config, args []string) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{cfg: cfg, bridge: NewBridge(), started: time.Now(), cancel: cancel}
+	app.hark = newHarkLink(app)
 	app.tunnel = &Tunnel{app: app, state: "starting"}
 	if cfg.Tunnel == "none" {
 		app.tunnel.state = "off"
@@ -244,6 +245,7 @@ func run(cfg *Config, args []string) {
 	log.Printf("harkmcp %s listening on http://%s:%d (pid %d)", version, cfg.Host, cfg.Port, os.Getpid())
 	app.writeStatus()
 	go app.tunnel.Run(ctx)
+	go app.hark.Run(ctx)
 
 	if !*background {
 		go func() {

@@ -175,6 +175,8 @@
       else if (t === 'error') { cls = 'off'; text = 'Tunnel error'; title = status.tunnel_error || ''; }
       else { cls = 'busy'; text = t === 'reconnecting' ? 'Reconnecting tunnel…' : 'Opening tunnel…'; }
       if (status.read_only) text += ' · read-only';
+      const hl = status.hark_link;
+      if (hl && hl.enabled) { text += ' · notifies Hark'; title = (title ? title + '\n' : '') + 'Your replies send “check messages” to ' + (hl.conversation_title || 'your Hark chat') + (hl.error ? '\nLast error: ' + hl.error : ''); }
     } else if (connected) { cls = 'busy'; text = 'Connecting…'; }
     statusEl.className = 'status ' + cls;
     statusEl.innerHTML = `<span class="dot"></span><span>${esc(text)}</span>`;

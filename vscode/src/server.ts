@@ -13,6 +13,7 @@ export interface HarkStatus {
   version: string; pid: number; port: number; url: string;
   tunnel: 'starting' | 'online' | 'reconnecting' | 'off' | 'error'; tunnel_error?: string;
   started: string; executable: string; read_only: boolean;
+  hark_link?: { linked: boolean; enabled: boolean; conversation?: string; conversation_title?: string; last_sent?: string; error?: string };
 }
 
 export function readConfig(): HarkConfig | undefined {

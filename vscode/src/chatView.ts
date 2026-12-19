@@ -119,6 +119,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       'connect': 'harkmcp.connect', 'log': 'harkmcp.showLog', 'settings': 'harkmcp.openSettings', 'rotate': 'harkmcp.rotateToken',
       'copy-url': 'harkmcp.copyUrl', 'copy-token': 'harkmcp.copyToken', 'copy-setup': 'harkmcp.copySetup', 'copy-update': 'harkmcp.copySetup',
       'ngrok': 'harkmcp.setupNgrok',
+      'link-hark': 'harkmcp.linkHark', 'toggle-notify': 'harkmcp.toggleHarkNotify',
     };
     if (map[cmd]) { await vscode.commands.executeCommand(map[cmd]); }
     this.pushState();
@@ -162,6 +163,8 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
   <button data-act="rotate">${ICONS.key}Issue a new token…</button>
   <hr>
   <button data-act="log">${ICONS.log}Server log</button>
+  <button data-act="link-hark">${ICONS.link}Link Hark chat (notify on reply)</button>
+  <button data-act="toggle-notify">${ICONS.link}Hark notifications on/off</button>
   <button data-act="ngrok">${ICONS.globe}Set up ngrok tunnel</button>
   <button data-act="settings">${ICONS.gear}Settings</button>
 </div>
