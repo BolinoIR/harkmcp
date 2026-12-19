@@ -66,25 +66,31 @@ export class ServerManager implements vscode.Disposable {
 
   get running(): boolean { return !!this.proc && this.proc.exitCode === null; }
 
-  /** Locate the executable: setting, bundled, PATH, previously downloaded, else download. */
-  async resolveExecutable(): Promise<string> {
+  /** Locate the server: setting, bundled runtime, PATH, previously downloaded, else download. */
+  async resolveExecutable(): Promise<{ cmd: string; pre: string[] }> {
     const cfg = vscode.workspace.getConfiguration('harkmcp');
     const custom = cfg.get<string>('serverPath');
-    if (custom) { return custom; }
+    if (custom) { return { cmd: custom, pre: [] }; }
+    // Portable runtime shipped in the extension: bin/<platform>-<arch>/python/python(.exe) -m harkmcp
+    const target = `${process.platform}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+    const rt = path.join(this.ctx.extensionPath, 'bin', target);
+    const py = path.join(rt, 'python', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3'));
+    if (fs.existsSync(py)) { return { cmd: py, pre: ['-m', 'harkmcp'] }; }
     const asset = platformAsset();
     const bundled = path.join(this.ctx.extensionPath, 'bin', asset);
-    if (fs.existsSync(bundled)) { return bundled; }
+    if (fs.existsSync(bundled)) { return { cmd: bundled, pre: [] }; }
     const found = onPath('harkmcp');
-    if (found) { return found; }
+    if (found) { return { cmd: found, pre: [] }; }
     const store = this.ctx.globalStorageUri.fsPath;
     fs.mkdirSync(store, { recursive: true });
     const local = path.join(store, asset);
-    if (fs.existsSync(local)) { return local; }
-    await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Hark: downloading ${asset}…` },
-      () => download(RELEASES + asset, local));
-    if (process.platform !== 'win32') { fs.chmodSync(local, 0o755); }
-    return local;
+    if (!fs.existsSync(local)) {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `Hark: downloading ${asset}…` },
+        () => download(RELEASES + asset, local));
+      if (process.platform !== 'win32') { fs.chmodSync(local, 0o755); }
+    }
+    return { cmd: local, pre: [] };
   }
 
   async health(port: number): Promise<boolean> {
@@ -103,13 +109,13 @@ export class ServerManager implements vscode.Disposable {
       this.changed.fire();
       return;
     }
-    let exe: string;
+    let exe: { cmd: string; pre: string[] };
     try { exe = await this.resolveExecutable(); }
     catch (e: any) {
       vscode.window.showErrorMessage(`Hark: couldn't get the harkmcp executable (${e.message}). Set harkmcp.serverPath.`);
       return;
     }
-    const args = ['run', '--port', String(port)];
+    const args = [...exe.pre, 'run', '--port', String(port)];
     const tunnel = cfg.get<string>('tunnel');
     if (tunnel === 'none') { args.push('--no-tunnel'); }
     if (tunnel === 'cloudflare-named' && cfg.get<string>('tunnelName')) { args.push('--tunnel-name', cfg.get<string>('tunnelName')!); }
@@ -119,8 +125,8 @@ export class ServerManager implements vscode.Disposable {
     if (!cfg.get<boolean>('allowScreenshots')) { args.push('--no-screenshots'); }
     for (const f of cfg.get<string[]>('allowedFolders') || []) { args.push('--root', f); }
 
-    this.log.appendLine(`> ${exe} ${args.join(' ')}`);
-    const proc = cp.spawn(exe, args, { windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
+    this.log.appendLine(`> ${exe.cmd} ${args.join(' ')}`);
+    const proc = cp.spawn(exe.cmd, args, { windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
     this.proc = proc;
     proc.stdout?.on('data', d => this.log.append(d.toString().replace(/hark_[A-Za-z0-9_-]{20,}/g, 'hark_••••••')));
     proc.stderr?.on('data', d => this.log.append(d.toString()));
@@ -149,7 +155,7 @@ export class ServerManager implements vscode.Disposable {
 
   async runOnce(args: string[]): Promise<string> {
     const exe = await this.resolveExecutable();
-    return new Promise((resolve, reject) => cp.execFile(exe, args, { windowsHide: true },
+    return new Promise((resolve, reject) => cp.execFile(exe.cmd, [...exe.pre, ...args], { windowsHide: true },
       (err, out) => err ? reject(err) : resolve(out.trim())));
   }
 

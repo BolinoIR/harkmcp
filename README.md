@@ -11,16 +11,16 @@ Hark sends commands and messages through MCP. The server runs headless: the VS C
                                           └─ ~/.harkmcp/conversations/*.jsonl   └─ editor state, diffs, problems
 ```
 
-## Install
+## Install (Windows)
 
-1. Download the extension for your system from the [latest release](https://github.com/BolinoIR/harkmcp/releases/latest):
-   `harkmcp-win32-x64.vsix` (Windows), `harkmcp-darwin-arm64.vsix` (Apple silicon), `harkmcp-linux-x64.vsix`.
-   Each one has the executable inside.
+1. Get `harkmcp-win32-x64.vsix` from the [Releases page](https://github.com/BolinoIR/harkmcp/releases). It carries its own Python runtime, so nothing else needs installing.
 2. Install it: VS Code → Extensions → `…` → **Install from VSIX…**, or
    ```
    code --install-extension harkmcp-win32-x64.vsix
    ```
-3. VS Code starts the server and a free Cloudflare tunnel on its own. The **Hark** icon appears in the activity bar and `Hark` in the status bar.
+3. VS Code starts the server and a free Cloudflare tunnel (cloudflared downloads itself the first time). The **Hark** icon appears in the activity bar and `Hark` in the status bar.
+
+On macOS or Linux, `pip install .` and VS Code finds `harkmcp` on your PATH.
 
 ## Connect Hark (once)
 
@@ -85,25 +85,29 @@ Anyone with the URL **and** the token can control this computer. Treat the token
 
 ## Without VS Code
 
-The executable works on its own (no chat panel; the conversation is still saved and shows up when you open VS Code):
+`harkmcp-win32-x64-portable.zip` runs on its own: unzip it anywhere and run `harkmcp.cmd` (server + quick tunnel; prints the URL and token).
+The conversation is still saved and shows up when you open VS Code.
 
 ```
-harkmcp-win32-x64.exe            # server + quick tunnel, prints URL and token
-harkmcp-win32-x64.exe --help     # --no-tunnel, --read-only, --root DIR, --no-input, ...
-harkmcp-win32-x64.exe token      # show the token
+harkmcp.cmd                 # server + quick tunnel
+harkmcp.cmd --help          # --no-tunnel, --read-only, --root DIR, --no-input, ...
+harkmcp.cmd token           # show the token
 ```
 
-Or from source: `pip install .` then `harkmcp`.
+From source on any OS: `pip install .` then `harkmcp`.
 
 ## Build
 
+No Windows machine or GitHub Actions needed. On Linux or macOS:
+
 ```
-pip install . pyinstaller && python packaging/build_exe.py     # dist/harkmcp-<os>-<arch>[.exe]
-cd vscode && npm ci && npm run compile && npx vsce package      # .vsix (put the exe in vscode/bin/ to bundle it)
-python tests/smoke_test.py                                      # end-to-end test
+bash packaging/build_windows.sh     # dist/harkmcp-win32-x64.vsix + dist/harkmcp-win32-x64-portable.zip
+python tests/smoke_test.py          # end-to-end test (Hark side + VS Code side)
 ```
 
-Pushing a tag `v*` runs `.github/workflows/release.yml`, which builds the executables on Windows, macOS and Linux and one `.vsix` per platform with its executable inside, and publishes them as a release.
+It bundles the official Windows embeddable Python with Windows wheels resolved by `uv`.
+To publish, create a release on GitHub and drag the two files from `dist/` onto it.
+(`packaging/build_exe.py` makes a single-file PyInstaller build instead, on the OS you run it on.)
 
 ## License
 
