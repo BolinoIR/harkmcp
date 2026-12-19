@@ -434,17 +434,14 @@ func (h *HarkLink) forward(ctx context.Context) {
 		tmpl = defaultNotifyText
 	}
 	joined := strings.Join(texts, "\n\n")
-	if len(files) > 0 {
-		if joined == "" {
-			joined = "(sent attachments)"
-		}
-		joined += "\n\n" + attachmentLines(files)
+	if len(files) > 0 && joined == "" {
+		joined = "(sent attachments)"
 	}
 	msg := strings.ReplaceAll(tmpl, "[MESSAGE]", joined)
 	if !strings.Contains(tmpl, "[MESSAGE]") {
 		msg = tmpl + "\n\n" + joined
 	}
-	cid, err := h.send(ctx, acc, msg)
+	cid, err := h.send(ctx, acc, msg, files...)
 	h.mu.Lock()
 	if err != nil {
 		h.lastError = err.Error()
@@ -654,7 +651,7 @@ func (h *HarkLink) watch(acc *HarkAccount, cid, sent string) {
 			// Everything after our own message (matched by text, else by time).
 			start := -1
 			for i := len(msgs) - 1; i >= 0; i-- {
-				if msgs[i].Role == "user" && strings.TrimSpace(msgs[i].Text) == strings.TrimSpace(sent) {
+				if msgs[i].Role == "user" && strings.HasPrefix(strings.TrimSpace(msgs[i].Text), strings.TrimSpace(sent)) {
 					start = i
 					break
 				}
@@ -829,7 +826,7 @@ func (h *HarkLink) mainConversation(ctx context.Context, session string) (string
 	return "", errf("could not find the main Hark conversation")
 }
 
-func (h *HarkLink) send(ctx context.Context, acc *HarkAccount, text string) (string, error) {
+func (h *HarkLink) send(ctx context.Context, acc *HarkAccount, text string, files ...Attachment) (string, error) {
 	if acc == nil {
 		return "", errf("no Hark account linked")
 	}
@@ -842,6 +839,25 @@ func (h *HarkLink) send(ctx context.Context, acc *HarkAccount, text string) (str
 	}
 	body := map[string]any{"timezone": localZone(), "conversationId": cid, "message": text,
 		"idempotencyKey": newUUID()}
+	var native []map[string]any
+	var failed []Attachment
+	for _, f := range files {
+		if a, err := h.uploadAttachment(ctx, acc, cid, f); err == nil {
+			native = append(native, a)
+		} else {
+			log.Printf("hark link: attaching %s natively failed: %v", f.Name, err)
+			failed = append(failed, f)
+		}
+	}
+	if len(native) > 0 {
+		body["attachments"] = native
+	}
+	if len(files) > 0 {
+		body["message"] = text + "\n\n" + attachmentLines(files)
+		if len(failed) > 0 {
+			h.app.bridge.Add(Event{Role: "system", Kind: "warning", Text: fmt.Sprintf("%d attachment(s) couldn't be uploaded to Hark; Hark can still read them from this PC.", len(failed))})
+		}
+	}
 	_, err := h.request(ctx, acc.Session, "POST", "/messages/send?cid="+url.QueryEscape(cid), body)
 	return cid, err
 }
@@ -861,4 +877,72 @@ func newUUID() string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// uploadAttachment uploads one file into the Hark conversation the way the Hark
+// web app does: presign, PUT to storage, finalize. It returns the entry for the
+// send call's "attachments" list.
+func (h *HarkLink) uploadAttachment(ctx context.Context, acc *HarkAccount, cid string, att Attachment) (map[string]any, error) {
+	data, err := os.ReadFile(att.Path())
+	if err != nil {
+		return nil, err
+	}
+	raw, err := h.request(ctx, acc.Session, "POST", "/files/upload/"+url.PathEscape(cid)+"/presign",
+		map[string]any{"filename": att.Name, "content_type": att.Mime, "size": len(data)})
+	if err != nil {
+		return nil, fmt.Errorf("presign: %w", err)
+	}
+	var p map[string]any
+	if json.Unmarshal(raw, &p) != nil {
+		return nil, errf("presign: unexpected answer")
+	}
+	ctype := str(p, "content_type")
+	if ctype == "" {
+		ctype = att.Mime
+	}
+	put := func(u string) error {
+		req, err := http.NewRequestWithContext(ctx, "PUT", u, bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", ctype)
+		resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return errf("upload answered HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	if err := put(str(p, "upload_url")); err != nil {
+		fb := str(p, "fallback_upload_url")
+		if fb == "" {
+			return nil, err
+		}
+		if err2 := put(fb); err2 != nil {
+			return nil, err2
+		}
+	}
+	id := str(p, "attachment_id")
+	raw, err = h.request(ctx, acc.Session, "POST", "/files/"+url.PathEscape(cid)+"/"+url.PathEscape(id)+"/finalize",
+		map[string]any{"s3_key": p["s3_key"], "path": p["path"]})
+	if err != nil {
+		return nil, fmt.Errorf("finalize: %w", err)
+	}
+	var f map[string]any
+	_ = json.Unmarshal(raw, &f)
+	pick := func(k string, def any) any {
+		if v, ok := f[k]; ok && v != nil {
+			return v
+		}
+		if v, ok := p[k]; ok && v != nil {
+			return v
+		}
+		return def
+	}
+	return map[string]any{"attachment_id": pick("attachment_id", id), "name": pick("name", att.Name),
+		"media_type": pick("media_type", ctype), "size": pick("size", len(data)), "path": pick("path", ""),
+		"s3_key": pick("s3_key", nil), "kind": "file"}, nil
 }
