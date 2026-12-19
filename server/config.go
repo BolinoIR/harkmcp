@@ -10,30 +10,47 @@ import (
 
 // Config lives in ~/.harkmcp/config.json (HARKMCP_HOME overrides the folder).
 type Config struct {
-	Token                 string   `json:"token"`      // what Hark sends: Authorization: Bearer <token>
-	BridgeKey             string   `json:"bridge_key"` // what the VS Code extension sends, local only
-	Host                  string   `json:"host"`
-	Port                  int      `json:"port"`
-	AllowedRoots          []string `json:"allowed_roots"`
-	ReadOnly              bool     `json:"read_only"`
-	AllowShell            bool     `json:"allow_shell"`
-	AllowInputControl     bool     `json:"allow_input_control"`
-	AllowScreenshots      bool     `json:"allow_screenshots"`
-	MaxOutputChars        int      `json:"max_output_chars"`
-	Tunnel                string   `json:"tunnel"`                            // quick | named | ngrok | none
-	NgrokAuthtoken        string   `json:"ngrok_authtoken,omitempty"`         // from dashboard.ngrok.com
-	NgrokDomain           string   `json:"ngrok_domain,omitempty"`            // your free static domain, e.g. name.ngrok-free.app
-	HarkSession           string   `json:"hark_session,omitempty"`            // __Secure-hark.session_token (Hark chat link)
-	HarkConversation      string   `json:"hark_conversation,omitempty"`       // conversation/Project id to notify; empty = main chat
-	HarkConversationTitle string   `json:"hark_conversation_title,omitempty"` //
-	HarkNotify            bool     `json:"hark_notify,omitempty"`             // send a nudge when the user writes in VS Code
-	HarkNotifyText        string   `json:"hark_notify_text,omitempty"`        // default "check messages"
-	TunnelName            string   `json:"tunnel_name"`                       // for named
-	PublicURL             string   `json:"public_url"`                        // fixed URL of a named/own tunnel
-	TunnelProtocol        string   `json:"tunnel_protocol,omitempty"`         // force http2 | quic | auto (default: try in turn)
-	TunnelEdges           []string `json:"tunnel_edges,omitempty"`            // force these edge IP[:port]s
-	TunnelBind            string   `json:"tunnel_bind,omitempty"`             // local IP for cloudflared's edge connections, or "default"
+	Token             string        `json:"token"`      // what Hark sends: Authorization: Bearer <token>
+	BridgeKey         string        `json:"bridge_key"` // what the VS Code extension sends, local only
+	Host              string        `json:"host"`
+	Port              int           `json:"port"`
+	AllowedRoots      []string      `json:"allowed_roots"`
+	ReadOnly          bool          `json:"read_only"`
+	AllowShell        bool          `json:"allow_shell"`
+	AllowInputControl bool          `json:"allow_input_control"`
+	AllowScreenshots  bool          `json:"allow_screenshots"`
+	MaxOutputChars    int           `json:"max_output_chars"`
+	Tunnel            string        `json:"tunnel"`                    // quick | named | ngrok | none
+	NgrokAuthtoken    string        `json:"ngrok_authtoken,omitempty"` // from dashboard.ngrok.com
+	NgrokDomain       string        `json:"ngrok_domain,omitempty"`    // your free static domain, e.g. name.ngrok-free.app
+	HarkAccounts      []HarkAccount `json:"hark_accounts,omitempty"`   // linked Hark accounts (multi-session)
+	HarkActive        string        `json:"hark_active,omitempty"`     // id of the account that gets notified
+	HarkNotify        bool          `json:"hark_notify,omitempty"`     // forward VS Code replies to Hark
+	// HarkNotifyText is the message posted to Hark; [MESSAGE] is replaced by what the user wrote.
+	HarkNotifyText string `json:"hark_notify_text,omitempty"`
+	// legacy single-account fields (0.4.x), migrated into HarkAccounts on load
+	HarkSession           string   `json:"hark_session,omitempty"`
+	HarkConversation      string   `json:"hark_conversation,omitempty"`
+	HarkConversationTitle string   `json:"hark_conversation_title,omitempty"`
+	TunnelName            string   `json:"tunnel_name"`               // for named
+	PublicURL             string   `json:"public_url"`                // fixed URL of a named/own tunnel
+	TunnelProtocol        string   `json:"tunnel_protocol,omitempty"` // force http2 | quic | auto (default: try in turn)
+	TunnelEdges           []string `json:"tunnel_edges,omitempty"`    // force these edge IP[:port]s
+	TunnelBind            string   `json:"tunnel_bind,omitempty"`     // local IP for cloudflared's edge connections, or "default"
 }
+
+// HarkAccount is one linked Hark sign-in (its session cookie) and the chat it notifies.
+type HarkAccount struct {
+	ID                string `json:"id"`
+	Label             string `json:"label,omitempty"`
+	Email             string `json:"email,omitempty"`
+	Name              string `json:"name,omitempty"`
+	Session           string `json:"session"`
+	Conversation      string `json:"conversation,omitempty"` // empty = main chat
+	ConversationTitle string `json:"conversation_title,omitempty"`
+}
+
+const defaultNotifyText = "A message from HarkMCP has been sent by the user: [MESSAGE]"
 
 func homeDir() string {
 	if h := os.Getenv("HARKMCP_HOME"); h != "" {
@@ -84,6 +101,19 @@ func loadConfig() (*Config, error) {
 	}
 	if c.Tunnel == "" {
 		c.Tunnel = "quick"
+	}
+	if c.HarkSession != "" {
+		acc := HarkAccount{ID: randomString(6), Session: c.HarkSession, Conversation: c.HarkConversation,
+			ConversationTitle: c.HarkConversationTitle}
+		c.HarkAccounts = append(c.HarkAccounts, acc)
+		if c.HarkActive == "" {
+			c.HarkActive = acc.ID
+		}
+		c.HarkSession, c.HarkConversation, c.HarkConversationTitle = "", "", ""
+		changed = true
+	}
+	if c.HarkNotifyText == "" || c.HarkNotifyText == "check messages" {
+		c.HarkNotifyText = defaultNotifyText
 	}
 	if changed {
 		return c, c.save()

@@ -1,14 +1,27 @@
 package main
 
-// Hark chat link: when the user writes in the VS Code chat, post a short
-// "check messages" into their own Hark conversation so Hark wakes up and reads
-// it over MCP. Uses the same first-party web routes as the Hark web app (the
-// wire calls documented by the Chark SDK, github.com/BolinoIR/chark):
-//   GET  https://app.hark.com/api/conversations
-//   GET  https://app.hark.com/api/conversations/main?timezone=...
-//   POST https://app.hark.com/api/messages/send?cid=<id>
+// Hark chat link.
+//
+// When the user writes in the VS Code chat, harkmcp posts their words into a
+// Hark conversation they picked ("A message from HarkMCP has been sent by the
+// user: ..."), then watches that conversation and mirrors what Hark is doing
+// (thinking, tool steps, its reply) back into the VS Code chat as one live card.
+//
+// It also shows each linked account's email and remaining usage, and keeps
+// several accounts (sessions) with one active.
+//
+// Uses the same first-party web routes as the Hark web app, as documented by
+// the Chark SDK (github.com/BolinoIR/chark), implemented natively:
+//   GET  /api/auth/get-session            who is signed in
+//   GET  /api/billing/summary             plan and usage meters
+//   GET  /api/conversations               main chat + Projects
+//   GET  /api/conversations/main          main chat id
+//   GET  /api/conversations/status        live per-thread status
+//   GET  /api/messages/history?v=2        conversation snapshot (records shape)
+//   POST /api/messages/send?cid=<id>      send a message
 // authenticated with the user's own session cookie __Secure-hark.session_token.
-// Off unless the user links it; the cookie stays in ~/.harkmcp/config.json (0600).
+// Sessions stay in ~/.harkmcp/config.json (owner-only) and never leave this PC
+// except to app.hark.com.
 
 import (
 	"bytes"
@@ -19,7 +32,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,42 +47,301 @@ var harkBase = func() string {
 	return "https://app.hark.com"
 }()
 
+// AccountInfo is what the extension shows for an account.
+type AccountInfo struct {
+	ID                string      `json:"id"`
+	Label             string      `json:"label,omitempty"`
+	Email             string      `json:"email,omitempty"`
+	Name              string      `json:"name,omitempty"`
+	Active            bool        `json:"active"`
+	Conversation      string      `json:"conversation,omitempty"`
+	ConversationTitle string      `json:"conversation_title,omitempty"`
+	Plan              string      `json:"plan,omitempty"`
+	Daily             *UsageMeter `json:"daily,omitempty"`
+	Monthly           *UsageMeter `json:"monthly,omitempty"`
+	Checked           string      `json:"checked,omitempty"`
+	Error             string      `json:"error,omitempty"`
+}
+
+type UsageMeter struct {
+	Used             float64 `json:"used"`
+	Limit            float64 `json:"limit"`
+	RemainingPercent int     `json:"remaining_percent"`
+	ResetsAt         string  `json:"resets_at,omitempty"`
+}
+
 type HarkLink struct {
-	app *App
+	app  *App
+	kick chan struct{}
 
-	mu         sync.Mutex
-	kick       chan struct{}
-	lastSent   time.Time
-	lastSeqAt  int64 // readUpto when we last pinged; a new ping waits until Hark read past it
-	pending    bool
-	lastResult string
-	lastError  string
+	mu           sync.Mutex
+	notifiedUpTo int64 // last user-event seq already forwarded to Hark
+	lastSent     time.Time
+	lastError    string
+	info         map[string]*AccountInfo // by account id
+	watchCancel  context.CancelFunc
 }
 
-func newHarkLink(a *App) *HarkLink { return &HarkLink{app: a, kick: make(chan struct{}, 1)} }
-
-func (h *HarkLink) enabled() bool {
-	c := h.app.cfg
-	return c.HarkSession != "" && c.HarkNotify
-}
-
-// Kick is called on every message the user writes in VS Code.
-func (h *HarkLink) Kick() {
-	select {
-	case h.kick <- struct{}{}:
-	default:
+func newHarkLink(a *App) *HarkLink {
+	h := &HarkLink{app: a, kick: make(chan struct{}, 1), info: map[string]*AccountInfo{}}
+	// Don't forward what was written before this start.
+	a.bridge.mu.Lock()
+	for _, e := range a.bridge.events {
+		if e.Role == "user" && e.Seq > h.notifiedUpTo {
+			h.notifiedUpTo = e.Seq
+		}
 	}
+	a.bridge.mu.Unlock()
+	return h
 }
 
+// ---------------------------------------------------------------- accounts
+
+func (h *HarkLink) active() *HarkAccount {
+	c := h.app.cfg
+	for i := range c.HarkAccounts {
+		if c.HarkAccounts[i].ID == c.HarkActive {
+			return &c.HarkAccounts[i]
+		}
+	}
+	if len(c.HarkAccounts) > 0 {
+		return &c.HarkAccounts[0]
+	}
+	return nil
+}
+
+func (h *HarkLink) account(id string) *HarkAccount {
+	if id == "" {
+		return h.active()
+	}
+	c := h.app.cfg
+	for i := range c.HarkAccounts {
+		if c.HarkAccounts[i].ID == id {
+			return &c.HarkAccounts[i]
+		}
+	}
+	return nil
+}
+
+func (h *HarkLink) enabled() bool { return h.app.cfg.HarkNotify && h.active() != nil }
+
+// AddAccount checks the session with Hark and stores it. Re-adding the same
+// email replaces that account's session (a fresh sign-in).
+func (h *HarkLink) AddAccount(ctx context.Context, session, label string) (*HarkAccount, error) {
+	session = strings.TrimSpace(session)
+	session = strings.TrimPrefix(session, "__Secure-hark.session_token=")
+	if len(session) < 16 {
+		return nil, errf("that doesn't look like a session cookie")
+	}
+	email, name, err := h.whoami(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	c := h.app.cfg
+	for i := range c.HarkAccounts {
+		if email != "" && strings.EqualFold(c.HarkAccounts[i].Email, email) {
+			c.HarkAccounts[i].Session, c.HarkAccounts[i].Name = session, name
+			if label != "" {
+				c.HarkAccounts[i].Label = label
+			}
+			return &c.HarkAccounts[i], c.save()
+		}
+	}
+	acc := HarkAccount{ID: randomString(6), Label: label, Email: email, Name: name, Session: session}
+	c.HarkAccounts = append(c.HarkAccounts, acc)
+	if c.HarkActive == "" || len(c.HarkAccounts) == 1 {
+		c.HarkActive = acc.ID
+	}
+	return &c.HarkAccounts[len(c.HarkAccounts)-1], c.save()
+}
+
+func (h *HarkLink) RemoveAccount(id string) error {
+	c := h.app.cfg
+	out := c.HarkAccounts[:0]
+	for _, a := range c.HarkAccounts {
+		if a.ID != id {
+			out = append(out, a)
+		}
+	}
+	c.HarkAccounts = out
+	if c.HarkActive == id {
+		c.HarkActive = ""
+		if len(out) > 0 {
+			c.HarkActive = out[0].ID
+		}
+	}
+	h.mu.Lock()
+	delete(h.info, id)
+	h.mu.Unlock()
+	return c.save()
+}
+
+// Accounts lists the linked accounts with their last known info (no sessions).
+func (h *HarkLink) Accounts() []AccountInfo {
+	if h == nil {
+		return nil
+	}
+	c := h.app.cfg
+	act := h.active()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := []AccountInfo{}
+	for _, a := range c.HarkAccounts {
+		ai := AccountInfo{ID: a.ID, Label: a.Label, Email: a.Email, Name: a.Name, Conversation: a.Conversation,
+			ConversationTitle: a.ConversationTitle, Active: act != nil && act.ID == a.ID}
+		if cached := h.info[a.ID]; cached != nil {
+			ai.Plan, ai.Daily, ai.Monthly, ai.Checked, ai.Error = cached.Plan, cached.Daily, cached.Monthly, cached.Checked, cached.Error
+		}
+		if ai.ConversationTitle == "" {
+			ai.ConversationTitle = "Main chat"
+		}
+		out = append(out, ai)
+	}
+	return out
+}
+
+// Refresh reads email, plan and usage for one account (or all when id is "").
+func (h *HarkLink) Refresh(ctx context.Context, id string) {
+	c := h.app.cfg
+	for i := range c.HarkAccounts {
+		a := &c.HarkAccounts[i]
+		if id != "" && a.ID != id {
+			continue
+		}
+		ai := &AccountInfo{Checked: time.Now().Format(time.RFC3339)}
+		email, name, err := h.whoami(ctx, a.Session)
+		if err != nil {
+			ai.Error = err.Error()
+		} else {
+			if email != "" && email != a.Email || name != a.Name {
+				a.Email, a.Name = email, name
+				_ = c.save()
+			}
+			if err := h.usage(ctx, a.Session, ai); err != nil {
+				ai.Error = err.Error()
+			}
+		}
+		h.mu.Lock()
+		h.info[a.ID] = ai
+		h.mu.Unlock()
+	}
+	h.app.writeStatus()
+}
+
+func (h *HarkLink) whoami(ctx context.Context, session string) (email, name string, err error) {
+	data, err := h.request(ctx, session, "GET", "/auth/get-session", nil)
+	if err != nil {
+		return "", "", err
+	}
+	var p struct {
+		User *struct {
+			Email string `json:"email"`
+			Name  string `json:"name"`
+		} `json:"user"`
+	}
+	if json.Unmarshal(data, &p) != nil || p.User == nil {
+		return "", "", errf("Hark says this session is signed out; copy a fresh cookie")
+	}
+	return p.User.Email, p.User.Name, nil
+}
+
+func num(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+func meter(used, limit, resets any) *UsageMeter {
+	u, ok1 := num(used)
+	l, ok2 := num(limit)
+	if !ok1 || !ok2 || l <= 0 {
+		return nil
+	}
+	pct := 100 - int(u/l*100)
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	m := &UsageMeter{Used: u, Limit: l, RemainingPercent: pct}
+	switch r := resets.(type) {
+	case string:
+		m.ResetsAt = r
+	case float64:
+		m.ResetsAt = time.UnixMilli(int64(r)).Format(time.RFC3339)
+	}
+	return m
+}
+
+func (h *HarkLink) usage(ctx context.Context, session string, ai *AccountInfo) error {
+	data, err := h.request(ctx, session, "GET", "/billing/summary", nil)
+	if err != nil {
+		return err
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return errf("unexpected billing answer")
+	}
+	switch p := raw["plan"].(type) {
+	case string:
+		ai.Plan = p
+	case map[string]any:
+		for _, k := range []string{"name", "displayName", "id"} {
+			if s, ok := p[k].(string); ok && s != "" {
+				ai.Plan = s
+				break
+			}
+		}
+	}
+	if m, ok := raw["meters"].(map[string]any); ok {
+		if t, ok := m["harkTokens"].(map[string]any); ok {
+			ai.Daily = meter(t["dailyUsed"], t["dailyLimit"], t["dailyResetsAt"])
+			ai.Monthly = meter(t["poolUsed"], t["poolLimit"], t["poolResetsAt"])
+		}
+	}
+	return nil
+}
+
+// Snapshot is the link state shown in status.json and the extension.
 func (h *HarkLink) Snapshot() map[string]any {
 	if h == nil {
 		return nil
 	}
+	c := h.app.cfg
+	act := h.active()
+	out := map[string]any{"linked": act != nil, "enabled": h.enabled(), "accounts": len(c.HarkAccounts),
+		"text": c.HarkNotifyText}
+	if act != nil {
+		out["account"] = act.ID
+		out["email"] = act.Email
+		out["conversation"] = act.Conversation
+		title := act.ConversationTitle
+		if title == "" {
+			title = "Main chat"
+		}
+		out["conversation_title"] = title
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.app.cfg
-	out := map[string]any{"linked": c.HarkSession != "", "enabled": h.enabled(),
-		"conversation": c.HarkConversation, "conversation_title": c.HarkConversationTitle}
+	if act != nil {
+		if ai := h.info[act.ID]; ai != nil {
+			if ai.Daily != nil {
+				out["daily_left"] = ai.Daily.RemainingPercent
+			}
+			if ai.Monthly != nil {
+				out["monthly_left"] = ai.Monthly.RemainingPercent
+			}
+			if ai.Plan != "" {
+				out["plan"] = ai.Plan
+			}
+		}
+	}
 	if !h.lastSent.IsZero() {
 		out["last_sent"] = h.lastSent.Format(time.RFC3339)
 	}
@@ -77,7 +351,30 @@ func (h *HarkLink) Snapshot() map[string]any {
 	return out
 }
 
+// ---------------------------------------------------------------- forwarding
+
+// Kick is called on every message the user writes in VS Code.
+func (h *HarkLink) Kick() {
+	select {
+	case h.kick <- struct{}{}:
+	default:
+	}
+}
+
 func (h *HarkLink) Run(ctx context.Context) {
+	// Account info: now, then every 5 minutes.
+	go func() {
+		for {
+			if len(h.app.cfg.HarkAccounts) > 0 {
+				h.Refresh(ctx, "")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Minute):
+			}
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -85,63 +382,352 @@ func (h *HarkLink) Run(ctx context.Context) {
 		case <-h.kick:
 		}
 		// Debounce: people send thoughts in pieces.
-		quiet := time.NewTimer(4 * time.Second)
+		quiet := time.NewTimer(3 * time.Second)
 	collect:
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-h.kick:
-				quiet.Reset(4 * time.Second)
+				quiet.Reset(3 * time.Second)
 			case <-quiet.C:
 				break collect
 			}
 		}
-		if !h.enabled() {
-			continue
-		}
-		b := h.app.bridge
-		b.mu.Lock()
-		waiting := b.waiting
-		unread := len(b.unreadLocked(false))
-		readUpto := b.readUpto
-		b.mu.Unlock()
-		if waiting || unread == 0 {
-			continue // Hark is already listening, or already read them
-		}
-		h.mu.Lock()
-		// One nudge until Hark reads; nudge again only after 10 minutes unread.
-		skip := h.pending && readUpto == h.lastSeqAt && time.Since(h.lastSent) < 10*time.Minute
-		h.mu.Unlock()
-		if skip {
-			continue
-		}
-		text := h.app.cfg.HarkNotifyText
-		if strings.TrimSpace(text) == "" {
-			text = "check messages"
-		}
-		err := h.send(ctx, text)
-		h.mu.Lock()
-		if err != nil {
-			h.lastError = err.Error()
-			log.Printf("hark link: %v", err)
-		} else {
-			h.lastError = ""
-			h.lastSent = time.Now()
-			h.pending = true
-			h.lastSeqAt = readUpto
-		}
-		h.mu.Unlock()
-		if err != nil {
-			b.Add(Event{Role: "system", Kind: "warning", Text: "Couldn't notify Hark: " + err.Error()})
-		} else {
-			b.Add(Event{Role: "activity", Tool: "hark_notify", Text: "Told Hark: “" + text + "”"})
-		}
-		h.app.writeStatus()
+		h.forward(ctx)
 	}
 }
 
-func (h *HarkLink) request(ctx context.Context, method, path string, body any) ([]byte, error) {
+func (h *HarkLink) forward(ctx context.Context) {
+	b := h.app.bridge
+	b.mu.Lock()
+	waiting := b.waiting
+	var texts []string
+	var last int64
+	h.mu.Lock()
+	from := h.notifiedUpTo
+	h.mu.Unlock()
+	for _, e := range b.events {
+		if e.Role == "user" && e.Seq > from {
+			texts = append(texts, e.Text)
+			last = e.Seq
+		}
+	}
+	b.mu.Unlock()
+	if len(texts) == 0 {
+		return
+	}
+	h.mu.Lock()
+	h.notifiedUpTo = last
+	h.mu.Unlock()
+	// Hark is already blocked in wait_for_reply and gets these directly.
+	if waiting || !h.enabled() {
+		return
+	}
+	acc := h.active()
+	tmpl := h.app.cfg.HarkNotifyText
+	if strings.TrimSpace(tmpl) == "" {
+		tmpl = defaultNotifyText
+	}
+	joined := strings.Join(texts, "\n\n")
+	msg := strings.ReplaceAll(tmpl, "[MESSAGE]", joined)
+	if !strings.Contains(tmpl, "[MESSAGE]") {
+		msg = tmpl + "\n\n" + joined
+	}
+	cid, err := h.send(ctx, acc, msg)
+	h.mu.Lock()
+	if err != nil {
+		h.lastError = err.Error()
+	} else {
+		h.lastError = ""
+		h.lastSent = time.Now()
+	}
+	h.mu.Unlock()
+	if err != nil {
+		log.Printf("hark link: %v", err)
+		b.Add(Event{Role: "system", Kind: "warning", Text: "Couldn't send your message to Hark: " + err.Error()})
+		h.app.writeStatus()
+		return
+	}
+	h.app.writeStatus()
+	h.watch(acc, cid, msg)
+}
+
+// ---------------------------------------------------------------- watching Hark work
+
+type harkMsg struct {
+	ID      string
+	Role    string
+	Text    string
+	Status  string
+	Job     string
+	Stream  bool
+	Narr    string
+	Tools   []string
+	Running bool
+	Answers bool
+	Time    int64
+}
+
+func str(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if v != "" {
+				return v
+			}
+		case map[string]any:
+			if s, ok := v["text"].(string); ok && s != "" {
+				return s
+			}
+			if s, ok := v["line"].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+var runningWords = []string{"running", "pending", "in_progress", "in-progress", "started", "queued", "working", "streaming", "dispatched", "active"}
+
+func isRunning(s string) bool {
+	s = strings.ToLower(s)
+	for _, w := range runningWords {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseHistory(data []byte) []harkMsg {
+	var raw map[string]any
+	if json.Unmarshal(data, &raw) != nil {
+		return nil
+	}
+	var recs []map[string]any
+	switch m := raw["messages"].(type) {
+	case map[string]any: // shape "records": map + log order
+		seen := map[string]bool{}
+		if lg, ok := raw["log"].([]any); ok {
+			for _, x := range lg {
+				if e, ok := x.(map[string]any); ok {
+					id, _ := e["id"].(string)
+					if r, ok := m[id].(map[string]any); ok && !seen[id] {
+						if r["id"] == nil {
+							r["id"] = id
+						}
+						recs = append(recs, r)
+						seen[id] = true
+					}
+				}
+			}
+		}
+		var rest []map[string]any
+		for id, x := range m {
+			if r, ok := x.(map[string]any); ok && !seen[id] {
+				if r["id"] == nil {
+					r["id"] = id
+				}
+				rest = append(rest, r)
+			}
+		}
+		sort.Slice(rest, func(i, j int) bool {
+			a, _ := num(rest[i]["timestamp"])
+			b, _ := num(rest[j]["timestamp"])
+			return a < b
+		})
+		recs = append(recs, rest...)
+	case []any:
+		for _, x := range m {
+			if r, ok := x.(map[string]any); ok {
+				recs = append(recs, r)
+			}
+		}
+	}
+	if d, ok := raw["data"].([]any); ok && len(recs) == 0 {
+		for _, x := range d {
+			if r, ok := x.(map[string]any); ok {
+				recs = append(recs, r)
+			}
+		}
+	}
+	out := make([]harkMsg, 0, len(recs))
+	for _, r := range recs {
+		hm := harkMsg{ID: str(r, "id"), Role: str(r, "role"), Text: str(r, "text", "message", "content", "body"),
+			Status: str(r, "status"), Job: str(r, "jobStatus")}
+		hm.Stream, _ = r["isStreaming"].(bool)
+		hm.Answers, _ = r["answersPerson"].(bool)
+		if t, ok := num(r["timestamp"]); ok {
+			hm.Time = int64(t)
+		} else if t, ok := num(r["createdAt"]); ok {
+			hm.Time = int64(t)
+		}
+		if n, ok := r["narration"].(map[string]any); ok {
+			hm.Narr, _ = n["line"].(string)
+		}
+		if tcs, ok := r["toolCalls"].([]any); ok {
+			for _, x := range tcs {
+				tc, ok := x.(map[string]any)
+				if !ok {
+					continue
+				}
+				name, st := str(tc, "toolName", "name"), str(tc, "status")
+				if name == "" {
+					continue
+				}
+				if isRunning(st) {
+					hm.Running = true
+				}
+				label := toolLabel(name)
+				if st != "" {
+					label += " · " + st
+				}
+				hm.Tools = append(hm.Tools, label)
+			}
+		}
+		if isRunning(hm.Status) || isRunning(hm.Job) || hm.Stream {
+			hm.Running = true
+		}
+		out = append(out, hm)
+	}
+	return out
+}
+
+func toolLabel(name string) string {
+	known := map[string]string{
+		"web_search": "Searching the web", "web_fetch": "Reading a page", "browser": "Using a browser",
+		"shell": "Running code", "send_message": "Writing a reply", "memory": "Checking memory",
+		"read_file": "Reading a file", "write_file": "Writing a file", "edit_file": "Editing a file",
+		"run_subagent": "Working with a helper", "image_search": "Finding images", "skill": "Loading a specialty",
+		"wait_for_subagents": "Waiting on helpers", "deferred_tool": "Using a tool",
+	}
+	if l, ok := known[name]; ok {
+		return l + " (" + name + ")"
+	}
+	return name
+}
+
+// watch mirrors what Hark does in the conversation after our message into one
+// live "hark_live" card in VS Code, until Hark has been idle for a while.
+func (h *HarkLink) watch(acc *HarkAccount, cid, sent string) {
+	h.mu.Lock()
+	if h.watchCancel != nil {
+		h.watchCancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	h.watchCancel = cancel
+	h.mu.Unlock()
+	b := h.app.bridge
+	title := acc.ConversationTitle
+	if title == "" {
+		title = "Main chat"
+	}
+	card := b.Add(Event{Role: "activity", Tool: "hark_live", Status: "running", Kind: "thinking",
+		Text: "Sent to Hark (" + title + ") · Hark is thinking…"})
+	sentAt := time.Now().Add(-10 * time.Second).UnixMilli()
+	go func() {
+		defer cancel()
+		var lastSig string
+		idle := 0
+		sawHark := false
+		for ctx.Err() == nil {
+			sleepCtx(ctx, 3*time.Second)
+			if ctx.Err() != nil {
+				break
+			}
+			data, err := h.request(ctx, acc.Session, "GET", "/messages/history?conversationId="+url.QueryEscape(cid)+"&v=2", nil)
+			if err != nil {
+				continue
+			}
+			msgs := parseHistory(data)
+			// Everything after our own message (matched by text, else by time).
+			start := -1
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if msgs[i].Role == "user" && strings.TrimSpace(msgs[i].Text) == strings.TrimSpace(sent) {
+					start = i
+					break
+				}
+			}
+			var after []harkMsg
+			for i, m := range msgs {
+				if (start >= 0 && i > start) || (start < 0 && m.Time >= sentAt && m.Role != "user") {
+					after = append(after, m)
+				}
+			}
+			var steps []string
+			var reply string
+			running := false
+			for _, m := range after {
+				if m.Role == "user" {
+					continue
+				}
+				sawHark = true
+				if m.Narr != "" {
+					steps = append(steps, "• "+m.Narr)
+				}
+				for _, t := range m.Tools {
+					steps = append(steps, "• "+t)
+				}
+				if m.Running {
+					running = true
+				}
+				if (m.Role == "assistant" || m.Role == "hark") && m.Text != "" && len(m.Tools) == 0 {
+					reply = m.Text
+				}
+			}
+			state, kind, text := "running", "thinking", "Hark is thinking…"
+			switch {
+			case len(steps) > 0 && running:
+				kind, text = "working", "Hark is working: "+strings.TrimPrefix(steps[len(steps)-1], "• ")
+			case len(steps) > 0:
+				kind, text = "working", "Hark is working…"
+			}
+			if reply != "" {
+				text = "Hark replied in " + title
+			}
+			out := strings.Join(steps, "\n")
+			if reply != "" {
+				if out != "" {
+					out += "\n\n"
+				}
+				out += "Reply:\n" + reply
+			}
+			sig := fmt.Sprint(len(after), text, out, running)
+			if sig == lastSig {
+				idle++
+			} else {
+				idle = 0
+				lastSig = sig
+			}
+			done := sawHark && !running && idle >= 3 // ~9 s with nothing new
+			if done {
+				state, kind = "done", "done"
+				if reply == "" {
+					text = "Hark finished"
+				}
+			}
+			st, k, tx, o := state, kind, text, out
+			b.Update(card.ID, true, func(e *Event) { e.Status, e.Kind, e.Text, e.Output = st, k, tx, o })
+			if done {
+				go h.Refresh(context.Background(), acc.ID) // usage changed
+				return
+			}
+		}
+		b.Update(card.ID, true, func(e *Event) {
+			if e.Status == "running" {
+				e.Status, e.Kind = "done", "done"
+				if !sawHark {
+					e.Text = "Sent to Hark (" + title + ")"
+				}
+			}
+		})
+	}()
+}
+
+// ---------------------------------------------------------------- HTTP
+
+func (h *HarkLink) request(ctx context.Context, session, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -158,17 +744,17 @@ func (h *HarkLink) request(ctx context.Context, method, path string, body any) (
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.AddCookie(&http.Cookie{Name: "__Secure-hark.session_token", Value: h.app.cfg.HarkSession})
+	req.AddCookie(&http.Cookie{Name: "__Secure-hark.session_token", Value: session})
 	c := &http.Client{Timeout: 30 * time.Second}
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
-		return nil, errf("Hark session expired or invalid (HTTP %d); link it again", resp.StatusCode)
+		return nil, errf("Hark session expired or invalid (HTTP %d); add the account again", resp.StatusCode)
 	case resp.StatusCode == 429:
 		return nil, errf("Hark rate-limited the request (HTTP 429)")
 	case resp.StatusCode >= 300:
@@ -184,8 +770,8 @@ type harkConv struct {
 	Archived bool   `json:"archived"`
 }
 
-func (h *HarkLink) Conversations(ctx context.Context) ([]harkConv, error) {
-	data, err := h.request(ctx, "GET", "/conversations", nil)
+func (h *HarkLink) Conversations(ctx context.Context, session string) ([]harkConv, error) {
+	data, err := h.request(ctx, session, "GET", "/conversations", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -201,15 +787,7 @@ func (h *HarkLink) Conversations(ctx context.Context) ([]harkConv, error) {
 	}
 	var out []harkConv
 	for _, m := range raw {
-		c := harkConv{}
-		for _, k := range []string{"id", "conversationId", "threadId"} {
-			if s, ok := m[k].(string); ok && s != "" {
-				c.ID = s
-				break
-			}
-		}
-		c.Title, _ = m["title"].(string)
-		c.Kind, _ = m["kind"].(string)
+		c := harkConv{ID: str(m, "id", "conversationId", "threadId"), Title: str(m, "title", "name"), Kind: str(m, "kind")}
 		c.Archived, _ = m["archived"].(bool)
 		if c.ID != "" && !c.Archived {
 			if c.Title == "" && c.Kind != "project" {
@@ -218,36 +796,44 @@ func (h *HarkLink) Conversations(ctx context.Context) ([]harkConv, error) {
 			out = append(out, c)
 		}
 	}
+	// Main chat first, then Projects by title.
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].Kind == "project") != (out[j].Kind == "project") {
+			return out[j].Kind == "project"
+		}
+		return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title)
+	})
 	return out, nil
 }
 
-func (h *HarkLink) mainConversation(ctx context.Context) (string, error) {
-	data, err := h.request(ctx, "GET", "/conversations/main?timezone="+localZone(), nil)
+func (h *HarkLink) mainConversation(ctx context.Context, session string) (string, error) {
+	data, err := h.request(ctx, session, "GET", "/conversations/main?timezone="+url.QueryEscape(localZone()), nil)
 	if err != nil {
 		return "", err
 	}
 	var m map[string]any
 	_ = json.Unmarshal(data, &m)
-	for _, k := range []string{"id", "conversationId", "threadId"} {
-		if s, ok := m[k].(string); ok && s != "" {
-			return s, nil
-		}
+	if s := str(m, "id", "conversationId", "threadId"); s != "" {
+		return s, nil
 	}
 	return "", errf("could not find the main Hark conversation")
 }
 
-func (h *HarkLink) send(ctx context.Context, text string) error {
-	cid := h.app.cfg.HarkConversation
+func (h *HarkLink) send(ctx context.Context, acc *HarkAccount, text string) (string, error) {
+	if acc == nil {
+		return "", errf("no Hark account linked")
+	}
+	cid := acc.Conversation
 	if cid == "" {
 		var err error
-		if cid, err = h.mainConversation(ctx); err != nil {
-			return err
+		if cid, err = h.mainConversation(ctx, acc.Session); err != nil {
+			return "", err
 		}
 	}
 	body := map[string]any{"timezone": localZone(), "conversationId": cid, "message": text,
 		"idempotencyKey": newUUID()}
-	_, err := h.request(ctx, "POST", "/messages/send?cid="+cid, body)
-	return err
+	_, err := h.request(ctx, acc.Session, "POST", "/messages/send?cid="+url.QueryEscape(cid), body)
+	return cid, err
 }
 
 func localZone() string {

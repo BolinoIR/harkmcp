@@ -1,5 +1,6 @@
 // The Hark chat view: the saved conversation, live, with a composer to reply.
 import * as vscode from 'vscode';
+import { HarkAccounts } from './harkAccounts';
 import { Bridge, ChatEvent } from './bridge';
 
 interface Banner { level: 'warn' | 'info'; html: string; action?: string; label?: string }
@@ -25,7 +26,8 @@ export class ChatView implements vscode.WebviewViewProvider {
   private viewing = 'current';
   private mediaCache = new Map<string, string>();
 
-  constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge) {
+  constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge, private readonly accounts: HarkAccounts) {
+    accounts.onChange(snap => this.post({ type: 'accounts', ...snap }));
     bridge.onChange(({ events, reset }) => {
       if (reset) { this.events.clear(); }
       for (const e of events) { this.events.set(e.id, e); }
@@ -84,6 +86,8 @@ export class ChatView implements vscode.WebviewViewProvider {
             this.post({ type: 'all', events: this.viewing === 'current' ? this.sorted() : await this.bridge.conversation(this.viewing),
               readonly: this.viewing !== 'current' });
             this.pushState();
+            this.post({ type: 'accounts', ...this.accounts.state });
+            void this.accounts.load();
             break;
           case 'send': await this.bridge.reply(m.text); break;
           case 'copy': await vscode.env.clipboard.writeText(m.text); break;
@@ -119,7 +123,8 @@ export class ChatView implements vscode.WebviewViewProvider {
       'connect': 'harkmcp.connect', 'log': 'harkmcp.showLog', 'settings': 'harkmcp.openSettings', 'rotate': 'harkmcp.rotateToken',
       'copy-url': 'harkmcp.copyUrl', 'copy-token': 'harkmcp.copyToken', 'copy-setup': 'harkmcp.copySetup', 'copy-update': 'harkmcp.copySetup',
       'ngrok': 'harkmcp.setupNgrok',
-      'link-hark': 'harkmcp.linkHark', 'toggle-notify': 'harkmcp.toggleHarkNotify',
+      'link-hark': 'harkmcp.linkHark', 'toggle-notify': 'harkmcp.toggleHarkNotify', 'accounts': 'harkmcp.harkAccounts',
+      'pick-chat': 'harkmcp.pickNotifyChat', 'add-account': 'harkmcp.addHarkAccount', 'notify-text': 'harkmcp.editNotifyText',
     };
     if (map[cmd]) { await vscode.commands.executeCommand(map[cmd]); }
     this.pushState();
@@ -153,6 +158,7 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
   <button class="icon-btn" data-act="new" title="New conversation">${ICONS.plus}</button>
   <button class="icon-btn" id="more-btn" data-act="menu" title="More">${ICONS.more}</button>
 </div>
+<div id="acct" class="acct" style="display:none"></div>
 <div class="menu" id="menu">
   <button data-act="copy-setup">${ICONS.link}Copy setup message for Hark</button>
   <button data-act="copy-url">${ICONS.globe}Copy public URL</button>
@@ -163,8 +169,10 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
   <button data-act="rotate">${ICONS.key}Issue a new token…</button>
   <hr>
   <button data-act="log">${ICONS.log}Server log</button>
-  <button data-act="link-hark">${ICONS.link}Link Hark chat (notify on reply)</button>
-  <button data-act="toggle-notify">${ICONS.link}Hark notifications on/off</button>
+  <button data-act="accounts">${ICONS.key}Hark accounts &amp; usage…</button>
+  <button data-act="pick-chat">${ICONS.link}Choose the Hark chat for my messages…</button>
+  <button data-act="toggle-notify">${ICONS.link}Send my messages to Hark on/off</button>
+  <button data-act="notify-text">${ICONS.link}Edit the message text…</button>
   <button data-act="ngrok">${ICONS.globe}Set up ngrok tunnel</button>
   <button data-act="settings">${ICONS.gear}Settings</button>
 </div>

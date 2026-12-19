@@ -184,20 +184,50 @@ func (a *App) routes() http.Handler {
 		a.hark.Kick()
 		writeJSON(w, 200, map[string]any{"ok": true, "event": ev})
 	}))
-	mux.HandleFunc("GET /bridge/hark/conversations", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
-		if s := r.Header.Get("X-Hark-Session"); s != "" {
-			a.cfg.HarkSession = s
+	mux.HandleFunc("GET /bridge/hark/accounts", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("refresh") != "" {
+			a.hark.Refresh(r.Context(), r.URL.Query().Get("id"))
 		}
-		convs, err := a.hark.Conversations(r.Context())
+		writeJSON(w, 200, map[string]any{"accounts": a.hark.Accounts(), "link": a.hark.Snapshot()})
+	}))
+	mux.HandleFunc("POST /bridge/hark/accounts/add", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Session, Label string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		acc, err := a.hark.AddAccount(r.Context(), body.Session, body.Label)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		a.hark.Refresh(r.Context(), acc.ID)
+		writeJSON(w, 200, map[string]any{"id": acc.ID, "email": acc.Email, "accounts": a.hark.Accounts()})
+	}))
+	mux.HandleFunc("POST /bridge/hark/accounts/remove", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ ID string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := a.hark.RemoveAccount(body.ID); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		a.writeStatus()
+		writeJSON(w, 200, map[string]any{"accounts": a.hark.Accounts()})
+	}))
+	mux.HandleFunc("GET /bridge/hark/conversations", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		acc := a.hark.account(r.URL.Query().Get("id"))
+		if acc == nil {
+			writeJSON(w, 400, map[string]string{"error": "no Hark account linked"})
+			return
+		}
+		convs, err := a.hark.Conversations(r.Context(), acc.Session)
 		if err != nil {
 			writeJSON(w, 502, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"conversations": convs})
 	}))
+	// link: choose the active account, its notify chat, on/off, the message text; optional test send.
 	mux.HandleFunc("POST /bridge/hark/link", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Session      *string `json:"session"`
+			Account      *string `json:"account"`
 			Conversation *string `json:"conversation"`
 			Title        *string `json:"title"`
 			Enabled      *bool   `json:"enabled"`
@@ -206,14 +236,15 @@ func (a *App) routes() http.Handler {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		c := a.cfg
-		if body.Session != nil {
-			c.HarkSession = strings.TrimSpace(*body.Session)
+		if body.Account != nil && a.hark.account(*body.Account) != nil {
+			c.HarkActive = *body.Account
 		}
-		if body.Conversation != nil {
-			c.HarkConversation = *body.Conversation
-		}
-		if body.Title != nil {
-			c.HarkConversationTitle = *body.Title
+		acc := a.hark.active()
+		if acc != nil && body.Conversation != nil {
+			acc.Conversation = *body.Conversation
+			if body.Title != nil {
+				acc.ConversationTitle = *body.Title
+			}
 		}
 		if body.Enabled != nil {
 			c.HarkNotify = *body.Enabled
@@ -226,13 +257,13 @@ func (a *App) routes() http.Handler {
 			return
 		}
 		if body.Test {
-			if err := a.hark.send(r.Context(), "harkmcp is linked: I'll write “check messages” here when you reply in VS Code."); err != nil {
+			if _, err := a.hark.send(r.Context(), acc, "harkmcp is linked: what you write in the VS Code Hark chat will arrive here."); err != nil {
 				writeJSON(w, 502, map[string]string{"error": err.Error()})
 				return
 			}
 		}
 		a.writeStatus()
-		writeJSON(w, 200, map[string]any{"ok": true, "hark_link": a.hark.Snapshot()})
+		writeJSON(w, 200, map[string]any{"ok": true, "link": a.hark.Snapshot(), "accounts": a.hark.Accounts()})
 	}))
 	mux.HandleFunc("GET /bridge/requests", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"requests": b.TakeRequests(25 * time.Second)})

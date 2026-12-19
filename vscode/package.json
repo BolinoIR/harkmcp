@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -114,16 +114,36 @@
         "icon": "$(globe)"
       },
       {
+        "command": "harkmcp.harkAccounts",
+        "title": "Hark Accounts & Usage",
+        "category": "Hark",
+        "icon": "$(account)"
+      },
+      {
         "command": "harkmcp.linkHark",
-        "title": "Link Hark Chat (notify Hark when I reply)",
+        "title": "Link Hark Chat (send my messages to Hark)",
         "category": "Hark",
         "icon": "$(bell)"
       },
       {
+        "command": "harkmcp.addHarkAccount",
+        "title": "Add Hark Account",
+        "category": "Hark"
+      },
+      {
+        "command": "harkmcp.pickNotifyChat",
+        "title": "Choose the Hark Chat for My Messages",
+        "category": "Hark"
+      },
+      {
         "command": "harkmcp.toggleHarkNotify",
-        "title": "Turn Hark Chat Notifications On/Off",
-        "category": "Hark",
-        "icon": "$(bell-slash)"
+        "title": "Send My Messages to Hark On/Off",
+        "category": "Hark"
+      },
+      {
+        "command": "harkmcp.editNotifyText",
+        "title": "Edit the Message Sent to Hark",
+        "category": "Hark"
       }
     ],
     "menus": {

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { readConfig } from './server';
 import { Bridge } from './bridge';
 import { ChatView } from './chatView';
+import { HarkAccounts } from './harkAccounts';
 import { ServerManager } from './server';
 
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
@@ -9,7 +10,9 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const server = new ServerManager(ctx);
   const version = (ctx.extension.packageJSON as { version: string }).version;
   const bridge = new Bridge(() => server.port(), version, server.log);
-  const chat = new ChatView(ctx, bridge);
+  const accounts = new HarkAccounts(bridge, async () => (await server.status()) ? true : !!(await server.start()));
+  ctx.subscriptions.push({ dispose: () => accounts.dispose() });
+  const chat = new ChatView(ctx, bridge, accounts);
 
   const item = vscode.window.createStatusBarItem('harkmcp.status', vscode.StatusBarAlignment.Right, 100);
   item.name = 'Hark';
@@ -91,41 +94,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         vscode.window.showInformationMessage('Hark: ngrok is set up. The tunnel is starting.');
       } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
     }),
-    vscode.commands.registerCommand('harkmcp.linkHark', async () => {
-      if (!(await server.status())) { if (!(await server.start())) { return; } }
-      const how = 'Open app.hark.com signed in → F12 → Application → Cookies → https://app.hark.com → copy the value of __Secure-hark.session_token';
-      const session = await vscode.window.showInputBox({ title: 'Hark: link your Hark chat (1/2)', password: true, ignoreFocusOut: true,
-        prompt: how, placeHolder: '__Secure-hark.session_token value',
-        validateInput: v => v.trim().length < 16 ? 'Paste the whole cookie value' : undefined });
-      if (!session) { return; }
-      let convs: { id: string; title: string; kind: string }[] = [];
-      try {
-        const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Hark: reading your conversations…' },
-          () => bridge.call<{ conversations: typeof convs }>('/bridge/hark/conversations', undefined, 40_000, { 'x-hark-session': session.trim() }));
-        convs = r.conversations || [];
-      } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); return; }
-      const items = convs.map(c => ({ label: c.kind === 'project' ? `$(folder) ${c.title || c.id}` : `$(comment) ${c.title || 'Main chat'}`,
-        description: c.kind === 'project' ? 'Project' : 'Main chat', id: c.id, title: c.title || (c.kind === 'project' ? c.id : 'Main chat') }));
-      if (!items.length) { items.push({ label: '$(comment) Main chat', description: '', id: '', title: 'Main chat' }); }
-      const pick = await vscode.window.showQuickPick(items, { title: 'Hark: link your Hark chat (2/2)', ignoreFocusOut: true,
-        placeHolder: 'Where should “check messages” go when you reply in VS Code?' });
-      if (!pick) { return; }
-      try {
-        await bridge.call('/bridge/hark/link', { session: session.trim(), conversation: pick.id, title: pick.title, enabled: true, test: true }, 40_000);
-        vscode.window.showInformationMessage(`Hark: linked to “${pick.title}”. Your replies here now nudge Hark there.`);
-        chat.pushState();
-      } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
-    }),
-    vscode.commands.registerCommand('harkmcp.toggleHarkNotify', async () => {
-      const st: any = await server.status();
-      const link = st?.hark_link;
-      if (!link?.linked) { return vscode.commands.executeCommand('harkmcp.linkHark'); }
-      try {
-        await bridge.call('/bridge/hark/link', { enabled: !link.enabled });
-        vscode.window.showInformationMessage(`Hark: chat notifications ${link.enabled ? 'off' : 'on'}.`);
-        chat.pushState();
-      } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
-    }),
+    vscode.commands.registerCommand('harkmcp.linkHark', () => accounts.link()),
+    vscode.commands.registerCommand('harkmcp.harkAccounts', () => accounts.manage()),
+    vscode.commands.registerCommand('harkmcp.addHarkAccount', () => accounts.add()),
+    vscode.commands.registerCommand('harkmcp.pickNotifyChat', () => accounts.pickChat()),
+    vscode.commands.registerCommand('harkmcp.toggleHarkNotify', () => accounts.toggle()),
+    vscode.commands.registerCommand('harkmcp.editNotifyText', () => accounts.editText()),
     vscode.commands.registerCommand('harkmcp.connect', () => vscode.commands.executeCommand('harkmcp.copySetup')),
     vscode.commands.registerCommand('harkmcp.rotateToken', async () => {
       const ok = await vscode.window.showWarningMessage('Issue a new token?', { modal: true,

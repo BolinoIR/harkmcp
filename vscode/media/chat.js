@@ -2,7 +2,7 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const $ = s => document.querySelector(s);
-  const log = $('#log'), input = $('#input'), sendBtn = $('#send'), statusEl = $('#status'), banners = $('#banners');
+  const log = $('#log'), input = $('#input'), sendBtn = $('#send'), statusEl = $('#status'), banners = $('#banners'), acctEl = $('#acct');
   const menu = $('#menu'), histMenu = $('#history'), waitingEl = $('#waiting'), box = $('#box');
   const lightbox = $('#lightbox'), toastEl = $('#toast'), roBar = $('#readonly');
 
@@ -12,6 +12,8 @@
     checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5l3 3 6-7M7.5 11.5l.5.3 6-7.3"/></svg>',
     x: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     clock: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
+    bell: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M6.5 14a1.6 1.6 0 0 0 3 0"/></svg>',
+    bellOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M2 2l12 12" stroke-linecap="round"/></svg>',
     spin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 2a6 6 0 1 1-6 6" /></svg>',
     ban: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/></svg>',
     dot: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="2.5"/></svg>',
@@ -97,6 +99,41 @@
     </div>`;
   }
 
+  function renderLive(e) {
+    const running = e.status === 'running';
+    const steps = (e.output || '').split('\n\nReply:\n');
+    const list = (steps[0] || '').startsWith('Reply:\n') ? '' : steps[0];
+    const reply = steps.length > 1 ? steps[1] : ((e.output || '').startsWith('Reply:\n') ? e.output.slice(7) : '');
+    const open = expanded.has(e.id) || (running && !collapsed.has(e.id));
+    const lines = list ? list.split('\n').filter(Boolean) : [];
+    return `<div class="live ${running ? 'run' : 'done'} ${open ? 'open' : ''}" data-id="${e.id}">
+      <div class="head" data-act="toggle-live"><span class="avatar">${I.hark}</span>
+        <div class="line">${esc(e.text)}${running ? '<span class="dots"><i></i><i></i><i></i></span>' : ''}</div>
+        <div class="facts">${lines.length ? `<span>${lines.length} step${lines.length > 1 ? 's' : ''}</span>` : ''}${running ? '<span class="pill run">live</span>' : '<span class="pill ok">done</span>'}<time>${timeOf(e.t)}</time></div>
+      </div>
+      <div class="lsteps">${lines.map((l, i) => `<div class="lstep ${running && i === lines.length - 1 ? 'cur' : ''}">${running && i === lines.length - 1 ? I.spin : I.check}<span>${esc(l.replace(/^• /, ''))}</span></div>`).join('')}
+        ${reply ? `<div class="reply body">${md(reply)}</div>` : ''}${!lines.length && !reply ? `<div class="lstep none">${running ? 'Waiting for Hark to start…' : 'Nothing to show'}</div>` : ''}</div>
+    </div>`;
+  }
+
+  function renderAccount(snap) {
+    const l = snap && snap.link;
+    if (!l || !l.linked) {
+      acctEl.style.display = 'flex';
+      acctEl.className = 'acct off';
+      acctEl.innerHTML = `<span class="grow">Send what you write here to Hark</span><button class="btn secondary" data-act="link-hark">Link Hark</button>`;
+      return;
+    }
+    const a = (snap.accounts || []).find(x => x.active) || {};
+    const bar = (m, lbl) => m ? `<span class="meter" title="${esc(lbl)}: ${m.remaining_percent}% left${m.resets_at ? ' · resets ' + esc(new Date(m.resets_at).toLocaleString()) : ''}"><span class="lbl">${lbl}</span><span class="track"><span class="fill ${m.remaining_percent < 15 ? 'low' : m.remaining_percent < 40 ? 'mid' : ''}" style="width:${m.remaining_percent}%"></span></span><b>${m.remaining_percent}%</b></span>` : '';
+    acctEl.style.display = 'flex';
+    acctEl.className = 'acct' + (l.enabled ? '' : ' paused') + (a.error ? ' err' : '');
+    acctEl.innerHTML = `<button class="who" data-act="accounts" title="${esc(a.error || 'Hark accounts & usage')}"><span class="avatar">${I.hark}</span>
+        <span class="id"><b>${esc(a.email || a.label || 'Hark account')}</b><small>${l.enabled ? '→ ' + esc(l.conversation_title || 'Main chat') : 'paused'}${a.plan ? ' · ' + esc(a.plan) : ''}${snap.accounts.length > 1 ? ' · ' + snap.accounts.length + ' accounts' : ''}</small></span></button>
+      <span class="meters">${bar(a.daily, 'Today')}${bar(a.monthly, 'Month')}</span>
+      <button class="icon-btn" data-act="toggle-notify" title="${l.enabled ? 'Stop sending my messages to Hark' : 'Send my messages to Hark'}">${l.enabled ? I.bell : I.bellOff}</button>`;
+  }
+
   function renderActs(group) {
     const key = group[0].id;
     const limit = shownActs.has(key) ? group.length : 3;
@@ -116,6 +153,7 @@
     for (const e of evs) {
       const day = dayOf(e.t);
       if (day && day !== lastDay) { flush(); html.push(`<div class="day">${day}</div>`); lastDay = day; prevRole = ''; }
+      if (e.role === 'activity' && e.tool === 'hark_live') { flush(); html.push(renderLive(e)); prevRole = 'live'; continue; }
       if (e.role === 'activity') { acts.push(e); continue; }
       flush();
       if (e.role === 'hark') {
@@ -176,6 +214,7 @@
       else { cls = 'busy'; text = t === 'reconnecting' ? 'Reconnecting tunnel…' : 'Opening tunnel…'; }
       if (status.read_only) text += ' · read-only';
       const hl = status.hark_link;
+      if (hl && hl.enabled) { title = (title ? title + '\n' : '') + 'Your messages go to Hark: ' + (hl.conversation_title || 'Main chat'); }
       if (hl && hl.enabled) { text += ' · notifies Hark'; title = (title ? title + '\n' : '') + 'Your replies send “check messages” to ' + (hl.conversation_title || 'your Hark chat') + (hl.error ? '\nLast error: ' + hl.error : ''); }
     } else if (connected) { cls = 'busy'; text = 'Connecting…'; }
     statusEl.className = 'status ' + cls;
@@ -229,6 +268,11 @@
         else { expanded.add(id); }
         render(false); break;
       }
+      case 'toggle-live': {
+        const id = card.dataset.id;
+        if (card.classList.contains('open')) { expanded.delete(id); collapsed.add(id); } else { collapsed.delete(id); expanded.add(id); }
+        render(false); break;
+      }
       case 'copy-out': vscode.postMessage({ type: 'copy', text: events.get(card.dataset.id)?.output || '' }); toast('Output copied'); break;
       case 'more-acts': shownActs.add(card.dataset.id); render(false); break;
       case 'zoom': lightbox.querySelector('img').src = t.src; lightbox.classList.add('open'); break;
@@ -258,6 +302,7 @@
         renderStatus(); renderBanners(m.banners);
         if (!events.size) render(false);
         break;
+      case 'accounts': renderAccount(m); break;
       case 'media': media.set(m.name, m.src); render(false); break;
       case 'history':
         histMenu.innerHTML = '<button data-act="back"><b>Current conversation</b></button><hr>' + (m.items.length ? m.items.map(i =>
