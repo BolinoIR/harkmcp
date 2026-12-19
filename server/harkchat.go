@@ -403,18 +403,22 @@ func (h *HarkLink) forward(ctx context.Context) {
 	b.mu.Lock()
 	waiting := b.waiting
 	var texts []string
+	var files []Attachment
 	var last int64
 	h.mu.Lock()
 	from := h.notifiedUpTo
 	h.mu.Unlock()
 	for _, e := range b.events {
 		if e.Role == "user" && e.Seq > from {
-			texts = append(texts, e.Text)
+			if e.Text != "" {
+				texts = append(texts, e.Text)
+			}
+			files = append(files, e.Files...)
 			last = e.Seq
 		}
 	}
 	b.mu.Unlock()
-	if len(texts) == 0 {
+	if len(texts) == 0 && len(files) == 0 {
 		return
 	}
 	h.mu.Lock()
@@ -430,6 +434,12 @@ func (h *HarkLink) forward(ctx context.Context) {
 		tmpl = defaultNotifyText
 	}
 	joined := strings.Join(texts, "\n\n")
+	if len(files) > 0 {
+		if joined == "" {
+			joined = "(sent attachments)"
+		}
+		joined += "\n\n" + attachmentLines(files)
+	}
 	msg := strings.ReplaceAll(tmpl, "[MESSAGE]", joined)
 	if !strings.Contains(tmpl, "[MESSAGE]") {
 		msg = tmpl + "\n\n" + joined

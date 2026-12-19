@@ -215,7 +215,7 @@ main { flex: 1; overflow-y: auto; padding: 6px 12px 16px; scroll-behavior: smoot
 .waiting.on { display: flex; }
 .waiting .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.2s ease-in-out infinite; }
 .box {
-  display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 12px; border-radius: 12px;
+  display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 8px; border-radius: 12px;
   background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--border));
 }
 .box:focus-within { border-color: var(--vscode-focusBorder); }
@@ -277,3 +277,24 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .3; animation: blink 1.2s infinite; }
 .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+/* ---- attachments ---- */
+.chips { display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 7px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); font-size: 11.5px; }
+.chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+.chip svg { width: 13px; height: 13px; flex: none; opacity: .8; }
+.chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.chip small, .att small { color: var(--muted); font-size: 10.5px; }
+.chip .x { border: 0; background: none; color: inherit; opacity: .6; cursor: pointer; padding: 2px; display: flex; border-radius: 4px; }
+.chip .x:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.18)); }
+.chip .x svg { width: 11px; height: 11px; }
+.box .attach { align-self: flex-end; border: 0; background: none; color: var(--vscode-icon-foreground, var(--fg)); opacity: .7; cursor: pointer; padding: 4px; margin: 0 -2px 1px 0; border-radius: 6px; display: flex; }
+.box .attach:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.18)); }
+.box .attach svg { width: 16px; height: 16px; }
+.box.drop { border-color: var(--vscode-textLink-foreground); border-style: dashed; }
+.atts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 6px; margin-bottom: 4px; max-width: 88%; }
+.att-img { max-width: 180px; max-height: 140px; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; object-fit: cover; background: var(--card); min-width: 40px; min-height: 40px; }
+.att { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: inherit; font: inherit; font-size: 12px; cursor: pointer; max-width: 240px; }
+.att:hover { border-color: var(--vscode-focusBorder); }
+.att svg { width: 14px; height: 14px; flex: none; }
+.att .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

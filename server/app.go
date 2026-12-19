@@ -171,16 +171,37 @@ func (a *App) routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"archived": b.NewConversation()})
 	}))
 	mux.HandleFunc("POST /bridge/reply", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 400<<20)
 		var body struct {
-			Text string `json:"text"`
+			Text  string         `json:"text"`
+			Files []attachmentIn `json:"files"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "bad request: " + err.Error()})
+			return
+		}
 		text := strings.TrimSpace(body.Text)
-		if text == "" {
+		if text == "" && len(body.Files) == 0 {
 			writeJSON(w, 400, map[string]string{"error": "empty"})
 			return
 		}
-		ev := b.Add(Event{Role: "user", Text: text})
+		if len(body.Files) > 20 {
+			writeJSON(w, 400, map[string]string{"error": "attach at most 20 files at once"})
+			return
+		}
+		var files []Attachment
+		for _, f := range body.Files {
+			att, err := saveAttachment(f)
+			if err != nil {
+				for _, done := range files {
+					os.Remove(done.Path())
+				}
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			files = append(files, att)
+		}
+		ev := b.Add(Event{Role: "user", Text: text, Files: files})
 		a.hark.Kick()
 		writeJSON(w, 200, map[string]any{"ok": true, "event": ev})
 	}))

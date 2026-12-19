@@ -16,23 +16,24 @@ import (
 )
 
 type Event struct {
-	Seq        int64   `json:"seq"`
-	SeqUpdated int64   `json:"seq_updated,omitempty"`
-	ID         string  `json:"id"`
-	T          string  `json:"t"`
-	Role       string  `json:"role"` // hark | user | command | activity | system | image
-	Text       string  `json:"text"`
-	Kind       string  `json:"kind,omitempty"`   // hark: info|question|success|warning|error
-	Status     string  `json:"status,omitempty"` // command: running|done|error|timeout|declined
-	ExitCode   *int    `json:"exit_code,omitempty"`
-	Output     string  `json:"output,omitempty"`
-	Cwd        string  `json:"cwd,omitempty"`
-	Seconds    float64 `json:"seconds,omitempty"`
-	Tool       string  `json:"tool,omitempty"`
-	OK         *bool   `json:"ok,omitempty"`
-	Media      string  `json:"media,omitempty"` // image file name under conversations/media
-	Shell      string  `json:"shell,omitempty"`
-	ReadByHark bool    `json:"read_by_hark,omitempty"`
+	Seq        int64        `json:"seq"`
+	SeqUpdated int64        `json:"seq_updated,omitempty"`
+	ID         string       `json:"id"`
+	T          string       `json:"t"`
+	Role       string       `json:"role"` // hark | user | command | activity | system | image
+	Text       string       `json:"text"`
+	Kind       string       `json:"kind,omitempty"`   // hark: info|question|success|warning|error
+	Status     string       `json:"status,omitempty"` // command: running|done|error|timeout|declined
+	ExitCode   *int         `json:"exit_code,omitempty"`
+	Output     string       `json:"output,omitempty"`
+	Cwd        string       `json:"cwd,omitempty"`
+	Seconds    float64      `json:"seconds,omitempty"`
+	Tool       string       `json:"tool,omitempty"`
+	OK         *bool        `json:"ok,omitempty"`
+	Media      string       `json:"media,omitempty"` // image file name under conversations/media
+	Shell      string       `json:"shell,omitempty"`
+	ReadByHark bool         `json:"read_by_hark,omitempty"`
+	Files      []Attachment `json:"files,omitempty"`
 }
 
 type Bridge struct {

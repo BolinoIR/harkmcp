@@ -1,11 +1,14 @@
 // The Hark chat view: the saved conversation, live, with a composer to reply.
 import * as vscode from 'vscode';
+import * as path from 'path';
+import { HOME } from './server';
 import { HarkAccounts } from './harkAccounts';
 import { Bridge, ChatEvent } from './bridge';
 
 interface Banner { level: 'warn' | 'info'; html: string; action?: string; label?: string }
 
 const ICONS = {
+  clip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 7.5l-5.3 5.3a3.2 3.2 0 0 1-4.5-4.5l5.6-5.6a2.1 2.1 0 0 1 3 3l-5.6 5.6a1 1 0 0 1-1.5-1.5l5-5"/></svg>',
   history: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2.2 1.3"/></svg>',
   plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
   more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>',
@@ -89,7 +92,28 @@ export class ChatView implements vscode.WebviewViewProvider {
             this.post({ type: 'accounts', ...this.accounts.state });
             void this.accounts.load();
             break;
-          case 'send': await this.bridge.reply(m.text); break;
+          case 'send': {
+            try { await this.bridge.reply(m.text || '', m.files || []); this.post({ type: 'sent' }); }
+            catch (e: any) { this.post({ type: 'send-failed', text: m.text, files: m.files }); throw e; }
+            break;
+          }
+          case 'pick-files': {
+            const uris = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', title: 'Attach files for Hark' });
+            if (uris?.length) { this.post({ type: 'picked', files: await Promise.all(uris.map(fileInfo)) }); }
+            break;
+          }
+          case 'drop-uris': {
+            const uris = (m.uris as string[]).map(u => { try { return vscode.Uri.parse(u); } catch { return undefined; } })
+              .filter((u): u is vscode.Uri => !!u && u.scheme === 'file');
+            if (uris.length) { this.post({ type: 'picked', files: await Promise.all(uris.map(fileInfo)) }); }
+            break;
+          }
+          case 'open-file': {
+            const uri = vscode.Uri.file(path.join(HOME, 'conversations', 'media', path.basename(m.media)));
+            if (/^image\//.test(m.mime || '')) { await vscode.commands.executeCommand('vscode.open', uri); }
+            else { await vscode.commands.executeCommand('revealFileInOS', uri).then(undefined, () => vscode.commands.executeCommand('vscode.open', uri)); }
+            break;
+          }
           case 'copy': await vscode.env.clipboard.writeText(m.text); break;
           case 'link': void vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
           case 'media': {
@@ -182,7 +206,9 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
 <main id="log"></main>
 <div class="composer">
   <div class="waiting" id="waiting"><span class="dot"></span>Hark is waiting for your reply</div>
+  <div class="chips" id="chips"></div>
   <div class="box" id="box">
+    <button class="attach" id="attach" data-act="attach" title="Attach files (or paste / drop them)">${ICONS.clip}</button>
     <textarea id="input" rows="1" placeholder="Reply to Hark…"></textarea>
     <button class="send" id="send" title="Send (Enter)">${ICONS.send}</button>
   </div>
@@ -191,4 +217,10 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
 <div class="lightbox" id="lightbox"><img alt=""></div>
 <div class="toast" id="toast"></div>
 <script nonce="${nonce}" src="${js}"></script></body></html>`;
+}
+
+async function fileInfo(uri: vscode.Uri): Promise<{ name: string; path: string; size: number }> {
+  let size = 0;
+  try { size = (await vscode.workspace.fs.stat(uri)).size; } catch { /* unreadable */ }
+  return { name: path.basename(uri.fsPath), path: uri.fsPath, size };
 }

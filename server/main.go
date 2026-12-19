@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 
@@ -230,6 +230,7 @@ func run(cfg *Config, args []string) {
 	app.server = mcp.NewServer(&mcp.Implementation{Name: "harkmcp", Title: "Hark MCP (remote computer)", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
 	app.addChatTools()
+	registerAttachmentTools(app)
 	app.addSystemTools()
 	app.addFileTools()
 	app.addScreenTools()

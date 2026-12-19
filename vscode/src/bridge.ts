@@ -4,12 +4,16 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { HarkStatus, readConfig } from './server';
 
+/** A file to attach: a path on this PC, or pasted data (base64 / data URL). */
+export interface OutgoingFile { name: string; path?: string; data?: string; mime?: string }
+
 export interface ChatEvent {
   seq: number; seq_updated?: number; id: string; t: string;
   role: 'hark' | 'user' | 'command' | 'activity' | 'system' | 'image';
   text: string; kind?: string; status?: string; exit_code?: number | null;
   output?: string; cwd?: string; seconds?: number; ok?: boolean; media?: string; shell?: string;
-  read_by_hark?: boolean;
+  read_by_hark?: boolean; tool?: string;
+  files?: { id: string; name: string; size: number; mime?: string; media: string; from?: string }[];
 }
 
 export interface Snapshot { events: ChatEvent[]; reset: boolean; waiting: boolean; status?: HarkStatus }
@@ -110,7 +114,7 @@ export class Bridge implements vscode.Disposable {
     }
   }
 
-  reply(text: string) { return this.call('/bridge/reply', { text }); }
+  reply(text: string, files?: OutgoingFile[]) { return this.call('/bridge/reply', { text, files: files || [] }, 120_000); }
   newConversation() { return this.call('/bridge/new', {}); }
   async history(): Promise<{ name: string; started: string; preview: string; messages: number }[]> {
     return (await this.call<{ conversations: any[] }>('/bridge/conversations')).conversations;

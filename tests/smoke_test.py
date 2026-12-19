@@ -6,7 +6,7 @@
     HARKMCP_BIN=/tmp/harkmcp TUNNEL=1 python tests/smoke_test.py   # also through a real Cloudflare tunnel
 """
 import asyncio
-import json
+import base64, json
 import os
 import subprocess
 import tempfile
@@ -109,6 +109,23 @@ async def main():
                                                   headers={"x-harkmcp-bridge": key})).start()
             got = await call("wait_for_reply", {"timeout_seconds": 10})
             assert got["replied"] and got["messages"][0]["text"] == "ok!"
+
+            # attachments: a file from disk + a pasted PNG
+            png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                                                 "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")).decode()
+            r = httpx.post(BASE + "/bridge/reply", headers={"x-harkmcp-bridge": key}, timeout=30, json={
+                "text": "see these", "files": [{"name": "x.txt", "path": str(f)},
+                                               {"name": "shot.png", "data": "data:image/png;base64," + png}]})
+            assert r.status_code == 200, r.text
+            got = await call("get_user_messages", {})
+            atts = got["messages"][-1]["attachments"]
+            assert [a["name"] for a in atts] == ["x.txt", "shot.png"], atts
+            txt = await call("get_attachment", {"id": atts[0]["id"]})
+            assert "three" in txt["text"], txt
+            img = await s.call_tool("get_attachment", {"id": atts[1]["id"]})
+            assert not img.isError and img.content[0].type == "image", img.content
+            bad = httpx.post(BASE + "/bridge/reply", headers={"x-harkmcp-bridge": key}, json={"files": [{"name": "d", "path": home}]})
+            assert bad.status_code == 400, bad.text
 
     ev = httpx.get(BASE + "/bridge/events?after=0&epoch=", headers={"x-harkmcp-bridge": key}, timeout=30).json()
     roles = [e["role"] for e in ev["events"]]

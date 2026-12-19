@@ -199,11 +199,7 @@ func (a *App) addChatTools() {
 			if len(msgs) > limit {
 				msgs = msgs[len(msgs)-limit:]
 			}
-			out := []map[string]string{}
-			for _, m := range msgs {
-				out = append(out, map[string]string{"text": m.Text, "time": m.T})
-			}
-			return map[string]any{"messages": out, "vscode_connected": a.bridge.ExtensionConnected()}, nil
+			return map[string]any{"messages": userMsgs(msgs), "vscode_connected": a.bridge.ExtensionConnected()}, nil
 		})
 	addTool(a, "wait_for_reply", "Wait for the user to write in the VS Code Hark chat. The chat shows them you are waiting.", permRead,
 		func(ctx context.Context, in WaitReplyIn) (any, error) {
@@ -215,10 +211,7 @@ func (a *App) addChatTools() {
 				t = 280
 			}
 			msgs := a.bridge.WaitForReply(time.Duration(t) * time.Second)
-			out := []map[string]string{}
-			for _, m := range msgs {
-				out = append(out, map[string]string{"text": m.Text, "time": m.T})
-			}
+			out := userMsgs(msgs)
 			return map[string]any{"replied": len(out) > 0, "messages": out}, nil
 		})
 	addTool(a, "get_conversation", "The saved chat so far: messages, commands with exit codes, activity. Newest last.", permRead,
@@ -241,6 +234,9 @@ func (a *App) addChatTools() {
 				}
 				if e.ExitCode != nil {
 					m["exit_code"] = *e.ExitCode
+				}
+				if len(e.Files) > 0 {
+					m["attachments"] = attachmentInfo(e.Files)
 				}
 				out = append(out, m)
 			}
@@ -305,4 +301,17 @@ func (a *App) addVSCodeTools() {
 			}
 			return a.vscode("show_diff", map[string]any{"path": p, "new_content": in.NewContent, "title": in.Title}, 10*time.Minute)
 		})
+}
+
+// userMsgs is how the user's chat messages are handed to Hark, attachments included.
+func userMsgs(msgs []Event) []map[string]any {
+	out := []map[string]any{}
+	for _, m := range msgs {
+		x := map[string]any{"text": m.Text, "time": m.T}
+		if len(m.Files) > 0 {
+			x["attachments"] = attachmentInfo(m.Files)
+		}
+		out = append(out, x)
+	}
+	return out
 }

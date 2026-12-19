@@ -2,7 +2,7 @@
 (function () {
   const vscode = acquireVsCodeApi();
   const $ = s => document.querySelector(s);
-  const log = $('#log'), input = $('#input'), sendBtn = $('#send'), statusEl = $('#status'), banners = $('#banners'), acctEl = $('#acct');
+  const log = $('#log'), input = $('#input'), sendBtn = $('#send'), statusEl = $('#status'), banners = $('#banners'), acctEl = $('#acct'), chipsEl = $('#chips'), boxEl = $('#box');
   const menu = $('#menu'), histMenu = $('#history'), waitingEl = $('#waiting'), box = $('#box');
   const lightbox = $('#lightbox'), toastEl = $('#toast'), roBar = $('#readonly');
 
@@ -12,6 +12,7 @@
     checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5l3 3 6-7M7.5 11.5l.5.3 6-7.3"/></svg>',
     x: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     clock: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>',
+    file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M4 1.5h5l3.5 3.5v9.5H4z"/><path d="M9 1.5V5h3.5"/></svg>',
     bell: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M6.5 14a1.6 1.6 0 0 0 3 0"/></svg>',
     bellOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M2 2l12 12" stroke-linecap="round"/></svg>',
     spin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 2a6 6 0 1 1-6 6" /></svg>',
@@ -70,6 +71,8 @@
   // ---------- state ----------
   let events = new Map();      // id -> event
   let readonly = false;
+  let pending = [];  // files to send: {name, path?, data?, mime?, size, preview?}
+  const MAX_PASTE = 25 * 1024 * 1024;
   let status = null, connected = false, waiting = false;
   const expanded = new Set(), collapsed = new Set(), shownActs = new Set(), media = new Map();
 
@@ -162,7 +165,13 @@
         html.push(`<div class="msg hark ${esc(e.kind || '')}" data-id="${e.id}">${showWho || e.kind === 'question'
           ? `<div class="who"><span class="avatar">${I.hark}</span><b>Hark</b>${label}<time>${timeOf(e.t)}</time></div>` : ''}<div class="body">${md(e.text)}</div></div>`);
       } else if (e.role === 'user') {
-        html.push(`<div class="msg user" data-id="${e.id}"><div class="bubble body">${md(e.text)}</div>
+        const files = (e.files || []).map(f => {
+          const img = /^image\//.test(f.mime || '') || isImg(f.name);
+          if (img) { const src = media.get(f.media); if (!src) vscode.postMessage({ type: 'media', name: f.media });
+            return `<img class="att-img" src="${src || ''}" alt="${esc(f.name)}" title="${esc(f.name)} · ${fmtSize(f.size)}" data-act="zoom-att">`; }
+          return `<button class="att" data-act="open-file" data-media="${esc(f.media)}" data-mime="${esc(f.mime || '')}" title="${esc(f.from || f.name)}">${I.file}<span class="nm">${esc(f.name)}</span><small>${fmtSize(f.size)}</small></button>`;
+        }).join('');
+        html.push(`<div class="msg user" data-id="${e.id}">${files ? `<div class="atts">${files}</div>` : ''}${e.text ? `<div class="bubble body">${md(e.text)}</div>` : ''}
           <div class="meta">${timeOf(e.t)}${e.read_by_hark ? `<span title="Hark read this">${I.checks}</span> Read` : ''}</div></div>`);
       } else if (e.role === 'command') {
         html.push(renderCommand(e));
@@ -232,15 +241,38 @@
   // ---------- events ----------
   function send() {
     const text = input.value.trim();
-    if (!text || readonly) return;
-    vscode.postMessage({ type: 'send', text });
+    if ((!text && !pending.length) || readonly) return;
+    vscode.postMessage({ type: 'send', text, files: pending.map(f => ({ name: f.name, path: f.path, data: f.data, mime: f.mime })) });
     input.value = '';
+    pending = []; renderChips();
     autosize();
+  }
+  const fmtSize = n => n == null ? '' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+  const isImg = n => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(n || '');
+  function renderChips() {
+    chipsEl.innerHTML = pending.map((f, i) => `<span class="chip" title="${esc(f.path || f.name)}">${f.preview ? `<img src="${f.preview}" alt="">` : I.file}
+      <span class="nm">${esc(f.name)}</span><small>${fmtSize(f.size)}</small><button class="x" data-act="unattach" data-i="${i}" title="Remove">${I.x}</button></span>`).join('');
+    chipsEl.style.display = pending.length ? 'flex' : 'none';
+    autosize();
+  }
+  function addFiles(list) {
+    for (const f of list) {
+      if (pending.length >= 20) { toast('20 files at most'); break; }
+      if (f.path && pending.some(p => p.path === f.path)) continue;
+      pending.push(f);
+    }
+    renderChips(); input.focus();
+  }
+  function readBlob(file, name) {
+    if (file.size > MAX_PASTE) { toast(`${name} is too big to paste; use the paperclip`); return; }
+    const r = new FileReader();
+    r.onload = () => addFiles([{ name, data: r.result, mime: file.type || undefined, size: file.size, preview: /^image\//.test(file.type) ? r.result : undefined }]);
+    r.readAsDataURL(file);
   }
   function autosize() {
     input.style.height = 'auto';
     input.style.height = Math.min(160, input.scrollHeight) + 'px';
-    sendBtn.disabled = !input.value.trim() || readonly;
+    sendBtn.disabled = (!input.value.trim() && !pending.length) || readonly;
   }
   function toast(t) {
     toastEl.textContent = t; toastEl.classList.add('on');
@@ -250,6 +282,29 @@
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); } });
   sendBtn.addEventListener('click', send);
+  input.addEventListener('paste', ev => {
+    const items = [...(ev.clipboardData?.items || [])].filter(i => i.kind === 'file');
+    if (!items.length) return;
+    ev.preventDefault();
+    let n = 0;
+    for (const it of items) {
+      const f = it.getAsFile(); if (!f) continue;
+      const ext = (f.type.split('/')[1] || 'bin').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+      const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}${n++ ? '-' + n : ''}.${ext}`;
+      readBlob(f, name);
+    }
+  });
+  ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, ev => { ev.preventDefault(); if (!readonly) boxEl.classList.add('drop'); }));
+  ['dragleave', 'dragend'].forEach(t => document.addEventListener(t, ev => { if (!ev.relatedTarget) boxEl.classList.remove('drop'); }));
+  document.addEventListener('drop', ev => {
+    ev.preventDefault(); boxEl.classList.remove('drop');
+    if (readonly) return;
+    const dt = ev.dataTransfer; if (!dt) return;
+    const uriList = dt.getData('text/uri-list') || dt.getData('application/vnd.code.uri-list') || '';
+    const uris = uriList.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+    if (uris.length) { vscode.postMessage({ type: 'drop-uris', uris }); return; }
+    for (const f of [...(dt.files || [])]) readBlob(f, f.name || 'file');
+  });
 
   document.addEventListener('click', ev => {
     const a = ev.target.closest('a');
@@ -268,6 +323,10 @@
         else { expanded.add(id); }
         render(false); break;
       }
+      case 'attach': vscode.postMessage({ type: 'pick-files' }); break;
+      case 'unattach': pending.splice(+t.dataset.i, 1); renderChips(); break;
+      case 'open-file': vscode.postMessage({ type: 'open-file', media: t.dataset.media, mime: t.dataset.mime }); break;
+      case 'zoom-att': lightbox.querySelector('img').src = t.src; lightbox.classList.add('open'); break;
       case 'toggle-live': {
         const id = card.dataset.id;
         if (card.classList.contains('open')) { expanded.delete(id); collapsed.add(id); } else { collapsed.delete(id); expanded.add(id); }
@@ -303,6 +362,12 @@
         if (!events.size) render(false);
         break;
       case 'accounts': renderAccount(m); break;
+      case 'picked': addFiles(m.files.map(f => ({ ...f, mime: undefined }))); break;
+      case 'send-failed':
+        if (!input.value) input.value = m.text || '';
+        if (!pending.length && m.files) { pending = m.files.map(f => ({ ...f, preview: f.data && /^data:image\//.test(f.data) ? f.data : undefined })); renderChips(); }
+        autosize(); break;
+      case 'sent': break;
       case 'media': media.set(m.name, m.src); render(false); break;
       case 'history':
         histMenu.innerHTML = '<button data-act="back"><b>Current conversation</b></button><hr>' + (m.items.length ? m.items.map(i =>
