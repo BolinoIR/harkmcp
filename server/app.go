@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type App struct {
+	cfg     *Config
+	bridge  *Bridge
+	tunnel  *Tunnel
+	server  *mcp.Server
+	started time.Time
+	cancel  context.CancelFunc
+}
+
+func (a *App) publicURL() string {
+	if a.cfg.PublicURL != "" {
+		return strings.TrimRight(a.cfg.PublicURL, "/") + "/mcp"
+	}
+	if u, _, _ := a.tunnel.Snapshot(); u != "" {
+		return u + "/mcp"
+	}
+	return ""
+}
+
+type Status struct {
+	Version     string `json:"version"`
+	PID         int    `json:"pid"`
+	Port        int    `json:"port"`
+	URL         string `json:"url"`
+	Tunnel      string `json:"tunnel"`
+	TunnelError string `json:"tunnel_error,omitempty"`
+	Started     string `json:"started"`
+	Executable  string `json:"executable"`
+	ReadOnly    bool   `json:"read_only"`
+}
+
+func (a *App) status() Status {
+	_, state, e := a.tunnel.Snapshot()
+	exe, _ := os.Executable()
+	return Status{Version: version, PID: os.Getpid(), Port: a.cfg.Port, URL: a.publicURL(), Tunnel: state,
+		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly}
+}
+
+func (a *App) writeStatus() {
+	b, _ := json.MarshalIndent(a.status(), "", "  ")
+	_ = os.WriteFile(statusPath(), b, 0o600)
+}
+
+func (a *App) announceURL(url string) {
+	if url == "" {
+		return
+	}
+	log.Printf("public URL: %s/mcp", url)
+	a.bridge.Add(Event{Role: "system", Kind: "tunnel", Text: "Tunnel online at " + url + "/mcp"})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// fromTunnel: cloudflared connects from 127.0.0.1 too, but it adds Cf-* headers.
+func fromTunnel(r *http.Request) bool {
+	for k := range r.Header {
+		if strings.HasPrefix(strings.ToLower(k), "cf-") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) bridgeAuth(next func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Harkmcp-Bridge")
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		ip := net.ParseIP(host)
+		if fromTunnel(r) || ip == nil || !ip.IsLoopback() ||
+			subtle.ConstantTimeCompare([]byte(got), []byte(a.cfg.BridgeKey)) != 1 {
+			writeJSON(w, 403, map[string]string{"error": "forbidden"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (a *App) mcpAuth(h http.Handler) http.Handler {
+	want := []byte("Bearer " + a.cfg.Token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return a.server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+	mux.Handle("/mcp", a.mcpAuth(handler))
+	mux.Handle("/mcp/", a.mcpAuth(handler))
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "name": "harkmcp", "version": version})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "harkmcp %s is running. Hark connects to /mcp with its bearer token.\n", version)
+	})
+
+	b := a.bridge
+	mux.HandleFunc("GET /bridge/status", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, a.status())
+	}))
+	mux.HandleFunc("GET /bridge/connection", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"url": a.publicURL(), "token": a.cfg.Token})
+	}))
+	mux.HandleFunc("POST /bridge/hello", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var info map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&info)
+		b.mu.Lock()
+		b.extInfo = info
+		b.extLastSeen = time.Now()
+		b.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "status": a.status()})
+	}))
+	mux.HandleFunc("GET /bridge/events", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		b.touch()
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		evs, reset, cur, ep, waiting := b.WaitEvents(after, r.URL.Query().Get("epoch"), 25*time.Second)
+		writeJSON(w, 200, map[string]any{"events": evs, "reset": reset, "cursor": cur, "epoch": ep,
+			"hark_waiting": waiting, "status": a.status()})
+	}))
+	mux.HandleFunc("GET /bridge/conversations", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"conversations": b.ListConversations()})
+	}))
+	mux.HandleFunc("GET /bridge/conversation", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		name := filepath.Base(r.URL.Query().Get("name"))
+		evs := readConversation(filepath.Join(convDir(), name))
+		if evs == nil {
+			evs = []Event{}
+		}
+		writeJSON(w, 200, map[string]any{"name": name, "events": evs})
+	}))
+	mux.HandleFunc("POST /bridge/new", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"archived": b.NewConversation()})
+	}))
+	mux.HandleFunc("POST /bridge/reply", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text string `json:"text"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		text := strings.TrimSpace(body.Text)
+		if text == "" {
+			writeJSON(w, 400, map[string]string{"error": "empty"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "event": b.Add(Event{Role: "user", Text: text})})
+	}))
+	mux.HandleFunc("GET /bridge/requests", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"requests": b.TakeRequests(25 * time.Second)})
+	}))
+	mux.HandleFunc("POST /bridge/result", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID     string         `json:"id"`
+			Result map[string]any `json:"result"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		b.PutResult(body.ID, body.Result)
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}))
+	mux.HandleFunc("GET /bridge/media/{name}", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, filepath.Join(mediaDir(), filepath.Base(r.PathValue("name"))))
+	}))
+	mux.HandleFunc("POST /bridge/stop", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		go func() { time.Sleep(200 * time.Millisecond); a.cancel() }()
+	}))
+	return mux
+}

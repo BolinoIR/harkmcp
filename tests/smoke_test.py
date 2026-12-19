@@ -1,12 +1,14 @@
-"""End-to-end check: start harkmcp, act as Hark (MCP client) and as VS Code (bridge client).
+"""End-to-end test of harkmcp: act as Hark (MCP client) and as VS Code (bridge client).
 
-    python tests/smoke_test.py
+    cd server && go build -o /tmp/harkmcp . && cd ..
+    pip install mcp httpx
+    HARKMCP_BIN=/tmp/harkmcp python tests/smoke_test.py            # local only
+    HARKMCP_BIN=/tmp/harkmcp TUNNEL=1 python tests/smoke_test.py   # also through a real Cloudflare tunnel
 """
 import asyncio
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -16,81 +18,104 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+BIN = os.environ.get("HARKMCP_BIN", "harkmcp")
 PORT = 8790
 BASE = f"http://127.0.0.1:{PORT}"
+TUNNEL = os.environ.get("TUNNEL") == "1"
 home = tempfile.mkdtemp(prefix="harkmcp-test-")
-env = {**os.environ, "HARKMCP_HOME": home, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
-server = subprocess.Popen([sys.executable, "-m", "harkmcp", "--no-tunnel", "--port", str(PORT)], env=env,
-                          cwd=Path(__file__).resolve().parent.parent)
 os.environ.update({"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+args = [BIN, "run", "--port", str(PORT), "--background"] + ([] if TUNNEL else ["--no-tunnel"])
+server = subprocess.Popen(args, env={**os.environ, "HARKMCP_HOME": home})
+
+
+def status(key):
+    return httpx.get(BASE + "/bridge/status", headers={"x-harkmcp-bridge": key}, timeout=2).json()
 
 
 def wait_up():
-    for _ in range(60):
+    for _ in range(100):
         try:
             if httpx.get(BASE + "/health", timeout=1).status_code == 200:
                 return
         except httpx.HTTPError:
             pass
-        time.sleep(0.5)
+        time.sleep(0.2)
     raise SystemExit("server did not start")
 
 
 def fake_vscode(key):
     h = {"x-harkmcp-bridge": key}
     c = httpx.Client(timeout=40)
-    c.post(BASE + "/bridge/hello", json={"vscode": "test"}, headers=h)
-    for _ in range(4):
+    c.post(BASE + "/bridge/hello", json={"vscode": "test", "workspace": ["/proj"]}, headers=h)
+    for _ in range(3):
         for q in c.get(BASE + "/bridge/requests", headers=h).json()["requests"]:
-            res = ({"exit_code": 0, "output": "vscode ran it\n", "seconds": 0.1} if q["kind"] == "terminal"
-                   else {"workspace_folders": ["/proj"]})
-            c.post(BASE + "/bridge/result", json={"id": q["id"], "result": res}, headers=h)
+            c.post(BASE + "/bridge/result", json={"id": q["id"], "result": {"workspace_folders": ["/proj"]}}, headers=h)
 
 
 async def main():
     wait_up()
     cfg = json.loads(Path(home, "config.json").read_text())
-    assert httpx.post(BASE + "/mcp").status_code == 401, "MCP must need the token"
-    assert httpx.get(BASE + "/bridge/conversations").status_code == 403, "bridge must need its key"
-    assert httpx.get(BASE + "/bridge/conversations", headers={"x-harkmcp-bridge": cfg["bridge_key"],
-                                                               "cf-connecting-ip": "1.1.1.1"}).status_code == 403
+    key = cfg["bridge_key"]
+    url = BASE + "/mcp"
+    if TUNNEL:
+        for _ in range(120):
+            st = status(key)
+            if st["tunnel"] == "online":
+                url = st["url"]
+                break
+            time.sleep(0.5)
+        else:
+            raise SystemExit(f"tunnel never came online: {status(key)}")
+        print("tunnel:", url)
+        for _ in range(30):  # a new trycloudflare hostname takes a few seconds to resolve
+            try:
+                if httpx.post(url, timeout=10).status_code == 401:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(2)
+        time.sleep(15)  # some proxies refuse a brand-new hostname for a little longer
 
-    async with streamablehttp_client(BASE + "/mcp", headers={"Authorization": "Bearer " + cfg["token"]}) as (r, w, _):
+    assert httpx.post(url).status_code == 401, "MCP must need the token"
+    assert httpx.get(BASE + "/bridge/status").status_code == 403, "bridge must need its key"
+    assert httpx.get(BASE + "/bridge/status", headers={"x-harkmcp-bridge": key, "cf-connecting-ip": "1.1.1.1"}).status_code == 403
+
+    async with streamablehttp_client(url, headers={"Authorization": "Bearer " + cfg["token"]}) as (r, w, _):
         async with ClientSession(r, w) as s:
-            await s.initialize()
+            info = await s.initialize()
             names = {t.name for t in (await s.list_tools()).tools}
-            for need in ("run_command", "send_message", "wait_for_reply", "read_file", "screenshot", "vscode_state"):
+            for need in ("run_command", "send_message", "wait_for_reply", "read_file", "screenshot", "vscode_state", "mouse_click"):
                 assert need in names, need
 
-            async def call(name, args):
-                res = await s.call_tool(name, args)
+            async def call(name, a):
+                res = await s.call_tool(name, a)
                 assert not res.isError, (name, res.content)
                 return json.loads(res.content[0].text)
 
-            assert (await call("run_command", {"command": "echo hi"}))["stdout"].strip() == "hi"
+            out = await call("run_command", {"command": "echo hi; sleep 1; echo bye"})
+            assert out["exit_code"] == 0 and out["output"].split() == ["hi", "bye"], out
+            assert (await call("run_command", {"command": "exit 3"}))["exit_code"] == 3
             f = Path(home, "x.txt")
             await call("write_file", {"path": str(f), "content": "one\ntwo\n"})
             await call("edit_file", {"path": str(f), "old_text": "two", "new_text": "three"})
             assert "three" in (await call("read_file", {"path": str(f)}))["content"]
+            assert str(f) in (await call("search_files", {"root": home, "pattern": "*.txt"}))["results"]
 
-            threading.Thread(target=fake_vscode, args=(cfg["bridge_key"],), daemon=True).start()
+            threading.Thread(target=fake_vscode, args=(key,), daemon=True).start()
             time.sleep(1)
-            await call("send_message", {"text": "hello **you**"})
-            assert (await call("run_command", {"command": "echo x"}))["ran_in"] == "background"
-            assert (await call("run_command", {"command": "echo x", "where": "terminal"}))["ran_in"] == "vscode terminal"
-            slow = "import time\nfor i in range(3):\n    print(i, flush=True)\n    time.sleep(1)\n"
-            assert (await call("run_script", {"code": slow}))["stdout"].split() == ["0", "1", "2"]
+            await call("send_message", {"text": "hello **you**", "kind": "question"})
             assert (await call("vscode_state", {}))["workspace_folders"] == ["/proj"]
-
             threading.Timer(1, lambda: httpx.post(BASE + "/bridge/reply", json={"text": "ok!"},
-                                                  headers={"x-harkmcp-bridge": cfg["bridge_key"]})).start()
-            got = await call("wait_for_reply", {"timeout": 10})
+                                                  headers={"x-harkmcp-bridge": key})).start()
+            got = await call("wait_for_reply", {"timeout_seconds": 10})
             assert got["replied"] and got["messages"][0]["text"] == "ok!"
 
-    ev = httpx.get(BASE + "/bridge/events?after=0&epoch=", headers={"x-harkmcp-bridge": cfg["bridge_key"]}, timeout=30).json()
+    ev = httpx.get(BASE + "/bridge/events?after=0&epoch=", headers={"x-harkmcp-bridge": key}, timeout=30).json()
     roles = [e["role"] for e in ev["events"]]
-    assert "hark" in roles and "user" in roles and "command" in roles, roles
-    print("smoke test passed:", len(names), "tools,", len(roles), "chat events")
+    assert {"hark", "user", "command", "activity"} <= set(roles), roles
+    cmd = next(e for e in ev["events"] if e["role"] == "command")
+    assert cmd["status"] == "done" and "bye" in cmd["output"]
+    print(f"smoke test passed: {info.serverInfo.name} {info.serverInfo.version}, {len(names)} tools, {len(roles)} chat events")
 
 
 try:

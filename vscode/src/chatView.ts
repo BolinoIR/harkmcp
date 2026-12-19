@@ -1,41 +1,72 @@
-// The "Hark" chat panel: the saved conversation, live, with a box to reply.
+// The Hark chat view: the saved conversation, live, with a composer to reply.
 import * as vscode from 'vscode';
 import { Bridge, ChatEvent } from './bridge';
-import { readConfig, readStatus } from './server';
+
+interface Banner { level: 'warn' | 'info'; html: string; action?: string; label?: string }
+
+const ICONS = {
+  history: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2.2 1.3"/></svg>',
+  plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+  more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>',
+  link: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2.2-2.2a2.8 2.8 0 0 0-4-4l-.8.8"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0L3 9a2.8 2.8 0 0 0 4 4l.8-.8"/></svg>',
+  key: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2L13 3m-2.2 2.2l1.6 1.6"/></svg>',
+  globe: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg>',
+  restart: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v2.6h-2.6"/></svg>',
+  stop: '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>',
+  log: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg>',
+  gear: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg>',
+  send: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2.2 2.4a.6.6 0 0 1 .8-.7l11 5.6a.8.8 0 0 1 0 1.4L3 14.3a.6.6 0 0 1-.8-.7L3.5 9 9 8 3.5 7z"/></svg>',
+};
 
 export class ChatView implements vscode.WebviewViewProvider {
   static readonly id = 'harkmcp.chat';
   private view: vscode.WebviewView | undefined;
   private events = new Map<string, ChatEvent>();
   private viewing = 'current';
+  private mediaCache = new Map<string, string>();
 
-  constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge,
-              private readonly isRunning: () => boolean) {
-    bridge.onEvents(({ events, reset }) => {
+  constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge) {
+    bridge.onChange(({ events, reset }) => {
       if (reset) { this.events.clear(); }
       for (const e of events) { this.events.set(e.id, e); }
-      if (this.viewing === 'current') { this.post({ type: reset ? 'all' : 'events', events: reset ? this.sorted() : events }); }
-      const fromHark = events.filter(e => e.role === 'hark');
-      if (!reset && fromHark.length && !this.view?.visible &&
-          vscode.workspace.getConfiguration('harkmcp').get<boolean>('notifyOnMessage')) {
-        const last = fromHark[fromHark.length - 1];
-        vscode.window.showInformationMessage(`Hark: ${last.text.slice(0, 180)}`, 'Open chat')
-          .then(p => p && vscode.commands.executeCommand('harkmcp.openChat'));
+      if (this.viewing === 'current' && (events.length || reset)) {
+        this.post(reset ? { type: 'all', events: this.sorted() } : { type: 'events', events });
       }
+      this.pushState();
+      this.notifyNew(events, reset);
     });
-    bridge.onConnection(() => this.pushStatus());
+    bridge.onConnection(() => this.pushState());
   }
 
   private sorted(): ChatEvent[] { return [...this.events.values()].sort((a, b) => a.seq - b.seq); }
+  private post(msg: unknown): void { void this.view?.webview.postMessage(msg); }
 
-  pushStatus(): void {
-    const st = readStatus();
-    const url = vscode.workspace.getConfiguration('harkmcp').get<string>('publicUrl') || st?.url || '';
-    this.post({ type: 'status', connected: this.bridge.connected, running: this.isRunning() || this.bridge.connected,
-      url: url && !url.startsWith('http://127') ? url : '' });
+  private notifyNew(events: ChatEvent[], reset: boolean) {
+    if (reset || this.view?.visible || !vscode.workspace.getConfiguration('harkmcp').get<boolean>('notifyOnMessage')) { return; }
+    const fresh = events.filter(e => e.role === 'hark' && !e.seq_updated);
+    if (!fresh.length) { return; }
+    const last = fresh[fresh.length - 1];
+    const text = last.text.replace(/[*`#_>]/g, '').slice(0, 200);
+    vscode.window.showInformationMessage(`Hark: ${text}`, last.kind === 'question' ? 'Reply' : 'Open chat')
+      .then(p => p && this.reveal(true));
   }
 
-  private post(msg: unknown): void { void this.view?.webview.postMessage(msg); }
+  /** Status, waiting flag and banners for the header. */
+  pushState(): void {
+    const st = this.bridge.status;
+    const banners: Banner[] = [];
+    if (!this.bridge.connected) {
+      banners.push({ level: 'warn', html: '<b>harkmcp isn’t running.</b> Hark can’t reach this computer.', action: 'start', label: 'Start' });
+    } else if (st?.tunnel === 'error') {
+      banners.push({ level: 'warn', html: `<b>The tunnel failed.</b> ${escapeHtml(st.tunnel_error || '')}`, action: 'restart', label: 'Restart' });
+    } else if (st?.url) {
+      const given = this.ctx.globalState.get<string>('urlGivenToHark');
+      if (given && given !== st.url) {
+        banners.push({ level: 'warn', html: '<b>Your public address changed.</b> Hark still has the old one.', action: 'copy-update', label: 'Copy for Hark' });
+      }
+    }
+    this.post({ type: 'state', status: st, connected: this.bridge.connected, waiting: this.bridge.waiting, banners });
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -43,67 +74,108 @@ export class ChatView implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.css'));
     const js = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'chat.js'));
-    const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    view.webview.html = `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${view.webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${view.webview.cspSource} data:;">
-<link rel="stylesheet" href="${css}"></head><body>
-<header>
-  <span id="dot" class="dot off"></span><span id="state">Starting…</span>
-  <span class="spacer"></span>
-  <select id="history" title="Saved conversations"><option value="current">Current chat</option></select>
-  <button id="copy" title="Copy the URL and token to connect Hark">Connect Hark</button>
-</header>
-<main id="log"><div class="empty">No messages yet. Once Hark is connected, its messages and commands appear here.</div></main>
-<footer>
-  <textarea id="input" rows="2" placeholder="Reply to Hark… (Enter to send, Shift+Enter for a new line)"></textarea>
-  <button id="send" title="Send">Send</button>
-</footer>
-<script nonce="${nonce}" src="${js}"></script></body></html>`;
+    const nonce = [...Array(24)].map(() => Math.random().toString(36)[2]).join('');
+    view.webview.html = shellHtml(view.webview.cspSource, nonce, String(css), String(js));
 
     view.webview.onDidReceiveMessage(async m => {
       try {
         switch (m.type) {
           case 'ready':
-            this.post({ type: 'all', events: this.sorted() });
-            this.pushStatus();
-            void this.refreshHistory();
+            this.post({ type: 'all', events: this.viewing === 'current' ? this.sorted() : await this.bridge.conversation(this.viewing),
+              readonly: this.viewing !== 'current' });
+            this.pushState();
             break;
-          case 'send':
-            await this.bridge.reply(m.text);
+          case 'send': await this.bridge.reply(m.text); break;
+          case 'copy': await vscode.env.clipboard.writeText(m.text); break;
+          case 'link': void vscode.env.openExternal(vscode.Uri.parse(m.url)); break;
+          case 'media': {
+            let src = this.mediaCache.get(m.name);
+            if (!src) { src = await this.bridge.media(m.name); this.mediaCache.set(m.name, src); }
+            this.post({ type: 'media', name: m.name, src });
             break;
-          case 'copy':
-            await vscode.commands.executeCommand('harkmcp.copyConnection');
-            break;
-          case 'open':
+          }
+          case 'history': this.post({ type: 'history', items: await this.bridge.history() }); break;
+          case 'open': {
             this.viewing = m.name;
-            this.post({ type: 'all', events: m.name === 'current' ? this.sorted() : await this.bridge.conversation(m.name),
-              readonly: m.name !== 'current' });
+            if (m.name === 'current') { this.post({ type: 'all', events: this.sorted() }); break; }
+            const evs = await this.bridge.conversation(m.name);
+            const first = evs.find(e => e.role === 'hark' || e.role === 'user');
+            this.post({ type: 'all', events: evs, readonly: true,
+              title: `${new Date(evs[0]?.t || Date.now()).toLocaleString()} · ${first?.text.slice(0, 60) ?? ''}` });
             break;
-          case 'openLink':
-            void vscode.env.openExternal(vscode.Uri.parse(m.url));
-            break;
+          }
+          case 'command': await this.command(m.command); break;
         }
       } catch (e: any) {
-        this.post({ type: 'error', text: `Couldn't reach the harkmcp server (${e.message}).` });
+        vscode.window.showWarningMessage(`Hark: ${e.message}`);
       }
     });
-    view.onDidChangeVisibility(() => view.visible && this.pushStatus());
+    view.onDidChangeVisibility(() => view.visible && this.pushState());
   }
 
-  async refreshHistory(): Promise<void> {
-    try { this.post({ type: 'history', items: await this.bridge.history() }); } catch { /* server down */ }
+  private async command(cmd: string) {
+    const map: Record<string, string> = {
+      'start': 'harkmcp.start', 'restart': 'harkmcp.restart', 'stop': 'harkmcp.stop', 'new': 'harkmcp.newConversation',
+      'connect': 'harkmcp.connect', 'log': 'harkmcp.showLog', 'settings': 'harkmcp.openSettings', 'rotate': 'harkmcp.rotateToken',
+      'copy-url': 'harkmcp.copyUrl', 'copy-token': 'harkmcp.copyToken', 'copy-setup': 'harkmcp.copySetup', 'copy-update': 'harkmcp.copySetup',
+    };
+    if (map[cmd]) { await vscode.commands.executeCommand(map[cmd]); }
+    this.pushState();
   }
 
   async newConversation(): Promise<void> {
     await this.bridge.newConversation();
     this.viewing = 'current';
-    await this.refreshHistory();
   }
 
-  reveal(): void {
+  reveal(focusInput = false): void {
     if (this.view) { this.view.show(false); }
     else { void vscode.commands.executeCommand('harkmcp.chat.focus'); }
+    if (focusInput) { setTimeout(() => this.post({ type: 'focus' }), 300); }
   }
+}
 
-  hasToken(): boolean { return !!readConfig()?.token; }
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+export function shellHtml(cspSource: string, nonce: string, css: string, js: string): string {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
+<link rel="stylesheet" href="${css}"></head><body>
+<div class="top">
+  <span id="status" class="status off"><span class="dot"></span><span>Starting…</span></span>
+  <span class="spacer"></span>
+  <button class="icon-btn" id="hist-btn" data-act="history" title="Earlier conversations">${ICONS.history}</button>
+  <button class="icon-btn" data-act="new" title="New conversation">${ICONS.plus}</button>
+  <button class="icon-btn" id="more-btn" data-act="menu" title="More">${ICONS.more}</button>
+</div>
+<div class="menu" id="menu">
+  <button data-act="copy-setup">${ICONS.link}Copy setup message for Hark</button>
+  <button data-act="copy-url">${ICONS.globe}Copy public URL</button>
+  <button data-act="copy-token">${ICONS.key}Copy token</button>
+  <hr>
+  <button data-act="restart">${ICONS.restart}Restart server</button>
+  <button data-act="stop">${ICONS.stop}Stop server</button>
+  <button data-act="rotate">${ICONS.key}Issue a new token…</button>
+  <hr>
+  <button data-act="log">${ICONS.log}Server log</button>
+  <button data-act="settings">${ICONS.gear}Settings</button>
+</div>
+<div class="menu history" id="history"></div>
+<div class="readonly-bar" id="readonly" style="display:none"><span class="grow"></span><button class="btn secondary" data-act="back">Back to current</button></div>
+<div id="banners"></div>
+<main id="log"></main>
+<div class="composer">
+  <div class="waiting" id="waiting"><span class="dot"></span>Hark is waiting for your reply</div>
+  <div class="box" id="box">
+    <textarea id="input" rows="1" placeholder="Reply to Hark…"></textarea>
+    <button class="send" id="send" title="Send (Enter)">${ICONS.send}</button>
+  </div>
+  <div class="hint"><span id="hint-left">Enter to send · Shift+Enter for a new line</span><span>Saved on this computer</span></div>
+</div>
+<div class="lightbox" id="lightbox"><img alt=""></div>
+<div class="toast" id="toast"></div>
+<script nonce="${nonce}" src="${js}"></script></body></html>`;
 }

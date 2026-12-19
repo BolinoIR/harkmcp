@@ -1,38 +1,43 @@
-// Talks to the local harkmcp server: chat events in, replies out, and work requests from Hark.
+// Talks to the local harkmcp server: chat events in, replies out, and requests Hark makes of VS Code.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { readConfig } from './server';
-import { HarkTerminal } from './terminal';
+import { HarkStatus, readConfig } from './server';
 
 export interface ChatEvent {
-  seq: number; id: string; t: string;
-  role: 'hark' | 'user' | 'command' | 'activity' | 'system';
+  seq: number; seq_updated?: number; id: string; t: string;
+  role: 'hark' | 'user' | 'command' | 'activity' | 'system' | 'image';
   text: string; kind?: string; status?: string; exit_code?: number | null;
-  output?: string; cwd?: string; seconds?: number; ok?: boolean; url?: string;
+  output?: string; cwd?: string; seconds?: number; ok?: boolean; media?: string; shell?: string;
+  read_by_hark?: boolean;
 }
+
+export interface Snapshot { events: ChatEvent[]; reset: boolean; waiting: boolean; status?: HarkStatus }
 
 export class Bridge implements vscode.Disposable {
   private stopped = false;
   private cursor = 0;
   private epoch = '';
   connected = false;
-  private readonly events = new vscode.EventEmitter<{ events: ChatEvent[]; reset: boolean }>();
-  readonly onEvents = this.events.event;
+  status: HarkStatus | undefined;
+  waiting = false;
+  private readonly changed = new vscode.EventEmitter<Snapshot>();
+  readonly onChange = this.changed.event;
   private readonly conn = new vscode.EventEmitter<boolean>();
   readonly onConnection = this.conn.event;
+  private readonly mirror = new Map<string, number>(); // command event id -> output chars already mirrored
+  private terminal: vscode.Terminal | undefined;
+  private termWrite = new vscode.EventEmitter<string>();
 
-  constructor(private readonly port: () => number, private readonly terminal: HarkTerminal,
-              private readonly version: string) {}
+  constructor(private readonly port: () => number, private readonly version: string,
+              private readonly log: vscode.LogOutputChannel) {}
 
   private headers(): Record<string, string> {
     return { 'x-harkmcp-bridge': readConfig()?.bridge_key || '', 'content-type': 'application/json' };
   }
 
-  private url(p: string): string { return `http://127.0.0.1:${this.port()}${p}`; }
-
   async call<T = any>(p: string, body?: unknown, timeoutMs = 10_000): Promise<T> {
-    const r = await fetch(this.url(p), {
+    const r = await fetch(`http://127.0.0.1:${this.port()}${p}`, {
       method: body === undefined ? 'GET' : 'POST', headers: this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
     });
@@ -50,25 +55,38 @@ export class Bridge implements vscode.Disposable {
     void this.requestLoop();
   }
 
+  async hello(): Promise<void> {
+    const c = vscode.workspace.getConfiguration('harkmcp');
+    await this.call('/bridge/hello', {
+      vscode: vscode.version, extension: this.version,
+      confirm_commands: c.get<boolean>('confirmCommands') ?? false,
+      workspace: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [],
+    });
+  }
+
   private async eventLoop(): Promise<void> {
+    let quiet = 0;
     while (!this.stopped) {
       try {
-        await this.call('/bridge/hello', { vscode: vscode.version, extension: this.version,
-          show_terminal: vscode.workspace.getConfiguration('harkmcp').get<boolean>('showTerminal') ?? false,
-          confirm_commands: vscode.workspace.getConfiguration('harkmcp').get<boolean>('confirmCommands') ?? false,
-          workspace: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [] });
+        await this.hello();
         this.setConnected(true);
+        quiet = 0;
         while (!this.stopped) {
-          const r = await this.call<{ events: ChatEvent[]; cursor: number; epoch: string; reset: boolean }>(
-            `/bridge/events?after=${this.cursor}&epoch=${this.epoch}`, undefined, 35_000);
+          const r = await this.call<{ events: ChatEvent[]; cursor: number; epoch: string; reset: boolean;
+            hark_waiting: boolean; status: HarkStatus }>(`/bridge/events?after=${this.cursor}&epoch=${this.epoch}`, undefined, 35_000);
           const reset = r.reset || r.epoch !== this.epoch;
           this.cursor = r.cursor;
           this.epoch = r.epoch;
-          if (r.events.length || reset) { this.events.fire({ events: r.events, reset }); }
+          this.status = r.status;
+          this.waiting = r.hark_waiting;
+          this.mirrorOutput(r.events);
+          this.changed.fire({ events: r.events, reset, waiting: r.hark_waiting, status: r.status });
         }
-      } catch {
+      } catch (e: any) {
+        if (this.connected) { this.log.warn(`lost the harkmcp server: ${e.message}`); }
         this.setConnected(false);
-        await new Promise(res => setTimeout(res, 2000));
+        this.status = undefined;
+        await new Promise(res => setTimeout(res, Math.min(5000, 1000 + 500 * quiet++)));
       }
     }
   }
@@ -79,7 +97,7 @@ export class Bridge implements vscode.Disposable {
         const r = await this.call<{ requests: any[] }>('/bridge/requests', undefined, 35_000);
         for (const req of r.requests) {
           void this.handle(req).then(
-            result => this.call('/bridge/result', { id: req.id, result }),
+            result => this.call('/bridge/result', { id: req.id, result: result ?? {} }),
             err => this.call('/bridge/result', { id: req.id, result: { error: String(err?.message || err) } }));
         }
       } catch {
@@ -88,32 +106,37 @@ export class Bridge implements vscode.Disposable {
     }
   }
 
-  /** Re-send settings the server cares about (showTerminal, confirmCommands). */
-  async hello(): Promise<void> {
-    const c = vscode.workspace.getConfiguration('harkmcp');
-    await this.call('/bridge/hello', { vscode: vscode.version, extension: this.version,
-      show_terminal: c.get<boolean>('showTerminal') ?? false, confirm_commands: c.get<boolean>('confirmCommands') ?? false,
-      workspace: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [] });
-  }
-
-  async reply(text: string): Promise<void> { await this.call('/bridge/reply', { text }); }
-  async newConversation(): Promise<void> { await this.call('/bridge/new', {}); }
-  async history(): Promise<{ name: string; preview: string }[]> {
-    return (await this.call<{ conversations: { name: string; preview: string }[] }>('/bridge/conversations')).conversations;
+  reply(text: string) { return this.call('/bridge/reply', { text }); }
+  newConversation() { return this.call('/bridge/new', {}); }
+  async history(): Promise<{ name: string; started: string; preview: string; messages: number }[]> {
+    return (await this.call<{ conversations: any[] }>('/bridge/conversations')).conversations;
   }
   async conversation(name: string): Promise<ChatEvent[]> {
     return (await this.call<{ events: ChatEvent[] }>(`/bridge/conversation?name=${encodeURIComponent(name)}`)).events;
+  }
+  async connection(): Promise<{ url: string; token: string }> { return this.call('/bridge/connection'); }
+
+  /** Screenshots as data: URLs for the webview (it can't call the server itself). */
+  async media(name: string): Promise<string> {
+    const r = await fetch(`http://127.0.0.1:${this.port()}/bridge/media/${encodeURIComponent(name)}`,
+      { headers: this.headers(), signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) { throw new Error(`HTTP ${r.status}`); }
+    return 'data:image/jpeg;base64,' + Buffer.from(await r.arrayBuffer()).toString('base64');
   }
 
   // ---------- requests from Hark ----------
   private async handle(req: any): Promise<unknown> {
     switch (req.kind) {
-      case 'terminal': return this.terminal.run(req);
       case 'confirm': {
-        const pick = await vscode.window.showWarningMessage(
-          `Hark wants to run:\n\n${req.command}\n\nin ${req.cwd}`, { modal: true }, 'Run');
+        const pick = await vscode.window.showWarningMessage(`Hark wants to run a command`,
+          { modal: true, detail: `${req.command}\n\nin ${req.cwd}` }, 'Run');
         return { approved: pick === 'Run' };
       }
+      case 'terminal_mirror':
+        this.ensureTerminal();
+        this.mirror.set(req.event_id, 0);
+        this.termWrite.fire(`\r\n\x1b[36mHark ▸\x1b[0m \x1b[2m${req.cwd}\x1b[0m\r\n\x1b[36m$\x1b[0m ${req.command}\r\n`);
+        return { ok: true };
       case 'editor_state': return editorState();
       case 'diagnostics': return diagnostics(req.path);
       case 'open_file': {
@@ -131,16 +154,41 @@ export class Bridge implements vscode.Disposable {
     }
   }
 
-  dispose(): void { this.stopped = true; this.events.dispose(); this.conn.dispose(); }
+  private ensureTerminal() {
+    if (this.terminal && this.terminal.exitStatus === undefined) { this.terminal.show(true); return; }
+    const pty: vscode.Pseudoterminal = {
+      onDidWrite: this.termWrite.event,
+      open: () => this.termWrite.fire('\x1b[2mHark mirrors commands here when it asks to. They run headless in harkmcp.\x1b[0m\r\n'),
+      close: () => { this.terminal = undefined; },
+    };
+    this.terminal = vscode.window.createTerminal({ name: 'Hark', pty, iconPath: new vscode.ThemeIcon('radio-tower') });
+    this.terminal.show(true);
+  }
+
+  private mirrorOutput(events: ChatEvent[]) {
+    for (const e of events) {
+      const done = this.mirror.get(e.id);
+      if (done === undefined) { continue; }
+      const out = e.output || '';
+      if (out.length > done) { this.termWrite.fire(out.slice(done).replace(/\r?\n/g, '\r\n')); }
+      this.mirror.set(e.id, out.length);
+      if (e.status && e.status !== 'running') {
+        const mark = e.status === 'done' && e.exit_code === 0 ? '\x1b[32m✓ exit 0' : `\x1b[31m✗ ${e.status} ${e.exit_code ?? ''}`;
+        this.termWrite.fire(`${mark}\x1b[0m \x1b[2m(${e.seconds ?? 0}s)\x1b[0m\r\n`);
+        this.mirror.delete(e.id);
+      }
+    }
+  }
+
+  dispose(): void { this.stopped = true; this.changed.dispose(); this.conn.dispose(); this.terminal?.dispose(); }
 }
 
 function editorState() {
   const ed = vscode.window.activeTextEditor;
   const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs)
     .map(t => (t.input as any)?.uri?.fsPath).filter(Boolean);
-  const diags = vscode.languages.getDiagnostics();
   let errors = 0, warnings = 0;
-  for (const [, ds] of diags) {
+  for (const [, ds] of vscode.languages.getDiagnostics()) {
     for (const d of ds) {
       if (d.severity === vscode.DiagnosticSeverity.Error) { errors++; }
       else if (d.severity === vscode.DiagnosticSeverity.Warning) { warnings++; }
@@ -150,7 +198,7 @@ function editorState() {
     workspace_folders: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [],
     active_file: ed?.document.uri.fsPath ?? null,
     language: ed?.document.languageId ?? null,
-    unsaved: ed?.document.isDirty ?? false,
+    unsaved_changes: ed?.document.isDirty ?? false,
     cursor: ed ? { line: ed.selection.active.line + 1, column: ed.selection.active.character + 1 } : null,
     selection: ed && !ed.selection.isEmpty ? ed.document.getText(ed.selection).slice(0, 20000) : '',
     open_tabs: tabs,
@@ -160,7 +208,8 @@ function editorState() {
 
 function diagnostics(file?: string) {
   const sev = ['error', 'warning', 'info', 'hint'];
-  const pick = file ? [[vscode.Uri.file(file), vscode.languages.getDiagnostics(vscode.Uri.file(file))] as const]
+  const pick: ReadonlyArray<readonly [vscode.Uri, readonly vscode.Diagnostic[]]> = file
+    ? [[vscode.Uri.file(file), vscode.languages.getDiagnostics(vscode.Uri.file(file))]]
     : vscode.languages.getDiagnostics();
   const out: any[] = [];
   for (const [uri, ds] of pick) {
@@ -173,19 +222,28 @@ function diagnostics(file?: string) {
   return { diagnostics: out, truncated: false };
 }
 
-/** Show Hark's proposed file in a diff and let the user accept or reject it. */
+/** Hark's proposal opens as a diff; the user can edit the right side, then Accept or Reject. */
 async function showDiff(file: string, newContent: string, title?: string) {
-  const proposed = vscode.Uri.parse(`untitled:${path.basename(file)} (Hark's proposal)`);
-  const doc = await vscode.workspace.openTextDocument(proposed);
-  const edit = new vscode.WorkspaceEdit();
-  edit.insert(proposed, new vscode.Position(0, 0), newContent);
-  await vscode.workspace.applyEdit(edit);
-  const left = fs.existsSync(file) ? vscode.Uri.file(file) : vscode.Uri.parse('untitled:empty');
-  await vscode.commands.executeCommand('vscode.diff', left, doc.uri, title || `Hark: changes to ${path.basename(file)}`);
+  const proposalDir = path.join(require('os').tmpdir(), 'hark-proposals');
+  fs.mkdirSync(proposalDir, { recursive: true });
+  const proposal = path.join(proposalDir, `${Date.now()}-${path.basename(file)}`);
+  fs.writeFileSync(proposal, newContent, 'utf8');
+  let left = vscode.Uri.file(file);
+  if (!fs.existsSync(file)) {
+    const empty = path.join(proposalDir, `empty-${path.basename(file)}`);
+    fs.writeFileSync(empty, '', 'utf8');
+    left = vscode.Uri.file(empty);
+  }
+  const right = vscode.Uri.file(proposal);
+  await vscode.commands.executeCommand('vscode.diff', left, right, `Hark ↔ ${path.basename(file)}${title ? ` — ${title}` : ''}`);
   const pick = await vscode.window.showInformationMessage(
-    `Hark proposes changes to ${path.basename(file)}.`, { modal: false }, 'Accept', 'Reject');
-  const final = doc.getText();  // the user may have tweaked the proposal
-  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    `Hark proposes changes to ${path.basename(file)}${title ? `: ${title}` : ''}`,
+    { modal: false, detail: 'You can edit the right side before accepting.' }, 'Accept', 'Reject');
+  const doc = vscode.workspace.textDocuments.find(d => d.uri.fsPath === proposal);
+  const final = doc ? doc.getText() : newContent;
+  if (doc?.isDirty) { await doc.save(); }
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  try { fs.unlinkSync(proposal); } catch { /* fine */ }
   if (pick === 'Accept') {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, final, 'utf8');

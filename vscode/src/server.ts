@@ -1,163 +1,125 @@
-// Finds, downloads, starts and stops the harkmcp executable.
+// Finds harkmcp.exe, starts it in the background (it keeps running when VS Code closes),
+// stops and restarts it, and reads its status.
 import * as cp from 'child_process';
 import * as fs from 'fs';
-import * as https from 'https';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
 export const HOME = process.env.HARKMCP_HOME || path.join(os.homedir(), '.harkmcp');
-const RELEASES = 'https://github.com/BolinoIR/harkmcp/releases/latest/download/';
 
 export interface HarkConfig { token: string; bridge_key: string; port: number }
-export interface HarkStatus { url: string; port: number; pid: number; version: string }
+export interface HarkStatus {
+  version: string; pid: number; port: number; url: string;
+  tunnel: 'starting' | 'online' | 'reconnecting' | 'off' | 'error'; tunnel_error?: string;
+  started: string; executable: string; read_only: boolean;
+}
 
 export function readConfig(): HarkConfig | undefined {
   try { return JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch { return undefined; }
 }
 
-export function readStatus(): HarkStatus | undefined {
-  try { return JSON.parse(fs.readFileSync(path.join(HOME, 'status.json'), 'utf8')); } catch { return undefined; }
-}
-
-export function platformAsset(): string {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  if (process.platform === 'win32') { return `harkmcp-win32-${arch}.exe`; }
-  if (process.platform === 'darwin') { return `harkmcp-darwin-${arch}`; }
-  return `harkmcp-linux-${arch}`;
-}
-
-function onPath(name: string): string | undefined {
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
-  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    for (const ext of exts) {
-      const p = path.join(dir, name + ext);
-      if (fs.existsSync(p)) { return p; }
-    }
-  }
-  return undefined;
-}
-
-function download(url: string, dest: string, redirects = 5): Promise<void> {
-  return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'harkmcp-vscode' } }, res => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
-        res.resume();
-        download(res.headers.location, dest, redirects - 1).then(resolve, reject);
-        return;
-      }
-      if (res.statusCode !== 200) { reject(new Error(`download failed: HTTP ${res.statusCode}`)); res.resume(); return; }
-      const tmp = dest + '.part';
-      const file = fs.createWriteStream(tmp);
-      res.pipe(file);
-      file.on('finish', () => file.close(() => { fs.renameSync(tmp, dest); resolve(); }));
-      file.on('error', reject);
-    }).on('error', reject);
-  });
-}
+const exeName = process.platform === 'win32' ? 'harkmcp.exe' : 'harkmcp';
 
 export class ServerManager implements vscode.Disposable {
-  private proc: cp.ChildProcess | undefined;
-  readonly log = vscode.window.createOutputChannel('Hark MCP');
-  private readonly changed = new vscode.EventEmitter<void>();
-  readonly onDidChange = this.changed.event;
+  readonly log = vscode.window.createOutputChannel('Hark MCP', { log: true });
 
   constructor(private readonly ctx: vscode.ExtensionContext) {}
 
-  get running(): boolean { return !!this.proc && this.proc.exitCode === null; }
+  private cfg() { return vscode.workspace.getConfiguration('harkmcp'); }
+  port(): number { return this.cfg().get<number>('port') || readConfig()?.port || 8765; }
 
-  /** Locate the server: setting, bundled runtime, PATH, previously downloaded, else download. */
-  async resolveExecutable(): Promise<{ cmd: string; pre: string[] }> {
-    const cfg = vscode.workspace.getConfiguration('harkmcp');
-    const custom = cfg.get<string>('serverPath');
-    if (custom) { return { cmd: custom, pre: [] }; }
-    // Portable runtime shipped in the extension: bin/<platform>-<arch>/python/python(.exe) -m harkmcp
-    const target = `${process.platform}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
-    const rt = path.join(this.ctx.extensionPath, 'bin', target);
-    const py = path.join(rt, 'python', process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3'));
-    if (fs.existsSync(py)) { return { cmd: py, pre: ['-m', 'harkmcp'] }; }
-    const asset = platformAsset();
-    const bundled = path.join(this.ctx.extensionPath, 'bin', asset);
-    if (fs.existsSync(bundled)) { return { cmd: bundled, pre: [] }; }
-    const found = onPath('harkmcp');
-    if (found) { return { cmd: found, pre: [] }; }
-    const store = this.ctx.globalStorageUri.fsPath;
-    fs.mkdirSync(store, { recursive: true });
-    const local = path.join(store, asset);
-    if (!fs.existsSync(local)) {
-      await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `Hark: downloading ${asset}…` },
-        () => download(RELEASES + asset, local));
-      if (process.platform !== 'win32') { fs.chmodSync(local, 0o755); }
+  /** harkmcp.exe: the harkmcp.serverPath setting, then the one inside this extension, then PATH. */
+  executable(): string | undefined {
+    const custom = this.cfg().get<string>('serverPath');
+    if (custom) { return fs.existsSync(custom) ? custom : undefined; }
+    const bundled = path.join(this.ctx.extensionPath, 'bin', exeName);
+    if (fs.existsSync(bundled)) { return bundled; }
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      const p = path.join(dir, exeName);
+      if (fs.existsSync(p)) { return p; }
     }
-    return { cmd: local, pre: [] };
+    return undefined;
   }
 
-  async health(port: number): Promise<boolean> {
+  async status(): Promise<HarkStatus | undefined> {
+    const key = readConfig()?.bridge_key;
+    if (!key) { return undefined; }
     try {
-      const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) });
-      return r.ok;
-    } catch { return false; }
+      const r = await fetch(`http://127.0.0.1:${this.port()}/bridge/status`,
+        { headers: { 'x-harkmcp-bridge': key }, signal: AbortSignal.timeout(2000) });
+      return r.ok ? await r.json() as HarkStatus : undefined;
+    } catch { return undefined; }
   }
 
-  async start(): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration('harkmcp');
-    const port = cfg.get<number>('port') || 8765;
-    if (this.running) { return; }
-    if (await this.health(port)) {  // a server started elsewhere (terminal, another window)
-      this.log.appendLine(`Using the harkmcp server already running on port ${port}.`);
-      this.changed.fire();
-      return;
-    }
-    let exe: { cmd: string; pre: string[] };
-    try { exe = await this.resolveExecutable(); }
-    catch (e: any) {
-      vscode.window.showErrorMessage(`Hark: couldn't get the harkmcp executable (${e.message}). Set harkmcp.serverPath.`);
-      return;
-    }
-    const args = [...exe.pre, 'run', '--port', String(port)];
-    const tunnel = cfg.get<string>('tunnel');
-    if (tunnel === 'none') { args.push('--no-tunnel'); }
-    if (tunnel === 'cloudflare-named' && cfg.get<string>('tunnelName')) { args.push('--tunnel-name', cfg.get<string>('tunnelName')!); }
-    if (cfg.get<string>('publicUrl')) { args.push('--public-url', cfg.get<string>('publicUrl')!); }
-    if (cfg.get<boolean>('readOnly')) { args.push('--read-only'); }
-    if (!cfg.get<boolean>('allowInputControl')) { args.push('--no-input'); }
-    if (!cfg.get<boolean>('allowScreenshots')) { args.push('--no-screenshots'); }
-    for (const f of cfg.get<string[]>('allowedFolders') || []) { args.push('--root', f); }
+  private args(): string[] {
+    const c = this.cfg();
+    const a = ['run', '--background', '--port', String(this.port())];
+    const tunnel = c.get<string>('tunnel');
+    if (tunnel === 'none') { a.push('--no-tunnel'); }
+    if (tunnel === 'cloudflare-named' && c.get<string>('tunnelName')) { a.push('--tunnel-name', c.get<string>('tunnelName')!); }
+    if (c.get<string>('publicUrl')) { a.push('--public-url', c.get<string>('publicUrl')!); }
+    if (c.get<boolean>('readOnly')) { a.push('--read-only'); }
+    if (!c.get<boolean>('allowInputControl')) { a.push('--no-input'); }
+    if (!c.get<boolean>('allowScreenshots')) { a.push('--no-screenshots'); }
+    for (const f of c.get<string[]>('allowedFolders') || []) { a.push('--root', f); }
+    return a;
+  }
 
-    this.log.appendLine(`> ${exe.cmd} ${args.join(' ')}`);
-    const proc = cp.spawn(exe.cmd, args, { windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' } });
-    this.proc = proc;
-    proc.stdout?.on('data', d => this.log.append(d.toString().replace(/hark_[A-Za-z0-9_-]{20,}/g, 'hark_••••••')));
-    proc.stderr?.on('data', d => this.log.append(d.toString()));
-    proc.on('exit', code => {
-      this.log.appendLine(`harkmcp exited (${code})`);
-      if (this.proc === proc) { this.proc = undefined; }
-      this.changed.fire();
-    });
-    for (let i = 0; i < 60; i++) {           // up to ~30 s for the tunnel
-      if (await this.health(port) && readStatus()) { break; }
-      await new Promise(r => setTimeout(r, 500));
+  /** Start harkmcp if it isn't running. Resolves once it answers (or fails). */
+  async start(): Promise<boolean> {
+    if (await this.status()) { return true; }
+    const exe = this.executable();
+    if (!exe) {
+      const pick = await vscode.window.showErrorMessage(
+        `Hark: ${exeName} wasn't found. It ships inside the Windows build of this extension; elsewhere set "harkmcp.serverPath".`,
+        'Open settings');
+      if (pick) { void vscode.commands.executeCommand('workbench.action.openSettings', 'harkmcp.serverPath'); }
+      return false;
     }
-    this.changed.fire();
+    const args = this.args();
+    this.log.info(`starting ${exe} ${args.join(' ')}`);
+    try {
+      const child = cp.spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', e => this.log.error(`could not start harkmcp: ${e.message}`));
+      child.unref();
+    } catch (e: any) {
+      this.log.error(`could not start harkmcp: ${e.message}`);
+      return false;
+    }
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      if (await this.status()) { this.log.info('harkmcp is up'); return true; }
+    }
+    this.log.error(`harkmcp did not answer on port ${this.port()}. See ${path.join(HOME, 'server.log')}`);
+    vscode.window.showErrorMessage('Hark: the server did not start.', 'Show log')
+      .then(p => p && this.showServerLog());
+    return false;
   }
 
   async stop(): Promise<void> {
-    if (this.proc) {
-      this.proc.kill();
-      this.proc = undefined;
-    } else {
-      const st = readStatus();
-      if (st?.pid) { try { process.kill(st.pid); } catch { /* already gone */ } }
-    }
-    this.changed.fire();
+    const key = readConfig()?.bridge_key;
+    try {
+      await fetch(`http://127.0.0.1:${this.port()}/bridge/stop`,
+        { method: 'POST', headers: { 'x-harkmcp-bridge': key || '' }, signal: AbortSignal.timeout(2000) });
+    } catch { /* not running */ }
+    for (let i = 0; i < 20 && await this.status(); i++) { await new Promise(r => setTimeout(r, 200)); }
   }
 
-  async runOnce(args: string[]): Promise<string> {
-    const exe = await this.resolveExecutable();
-    return new Promise((resolve, reject) => cp.execFile(exe.cmd, [...exe.pre, ...args], { windowsHide: true },
-      (err, out) => err ? reject(err) : resolve(out.trim())));
+  async restart(): Promise<boolean> { await this.stop(); return this.start(); }
+
+  async run(args: string[]): Promise<string> {
+    const exe = this.executable();
+    if (!exe) { throw new Error(`${exeName} not found`); }
+    return new Promise((resolve, reject) => cp.execFile(exe, args, { windowsHide: true },
+      (err, out, errOut) => err ? reject(new Error(errOut || err.message)) : resolve(out.trim())));
   }
 
-  dispose(): void { this.proc?.kill(); this.log.dispose(); this.changed.dispose(); }
+  showServerLog(): void {
+    const p = path.join(HOME, 'server.log');
+    if (fs.existsSync(p)) { void vscode.window.showTextDocument(vscode.Uri.file(p), { preview: true }); }
+    else { this.log.show(); }
+  }
+
+  dispose(): void { this.log.dispose(); }
 }

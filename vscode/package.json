@@ -1,8 +1,8 @@
 {
   "name": "harkmcp",
   "displayName": "Hark MCP",
-  "description": "Let Hark reach this computer remotely over MCP. Hark's messages and commands show up as a saved chat in VS Code, and its commands run in a visible terminal.",
-  "version": "0.1.0",
+  "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
+  "version": "0.2.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -43,51 +43,76 @@
         {
           "type": "webview",
           "id": "harkmcp.chat",
-          "name": "Chat"
+          "name": "Chat",
+          "icon": "media/hark.svg"
         }
       ]
     },
     "commands": [
       {
         "command": "harkmcp.openChat",
-        "title": "Hark: Open Chat"
+        "title": "Open Chat",
+        "category": "Hark",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "harkmcp.copySetup",
+        "title": "Copy Setup Message for Hark",
+        "category": "Hark",
+        "icon": "$(link)"
+      },
+      {
+        "command": "harkmcp.copyUrl",
+        "title": "Copy Public URL",
+        "category": "Hark"
+      },
+      {
+        "command": "harkmcp.copyToken",
+        "title": "Copy Token",
+        "category": "Hark"
       },
       {
         "command": "harkmcp.start",
-        "title": "Hark: Start Server"
+        "title": "Start Server",
+        "category": "Hark"
       },
       {
         "command": "harkmcp.stop",
-        "title": "Hark: Stop Server"
+        "title": "Stop Server",
+        "category": "Hark"
       },
       {
         "command": "harkmcp.restart",
-        "title": "Hark: Restart Server"
-      },
-      {
-        "command": "harkmcp.copyConnection",
-        "title": "Hark: Copy Connection Details"
+        "title": "Restart Server",
+        "category": "Hark"
       },
       {
         "command": "harkmcp.newConversation",
-        "title": "Hark: New Conversation",
+        "title": "New Conversation",
+        "category": "Hark",
         "icon": "$(add)"
       },
       {
         "command": "harkmcp.showLog",
-        "title": "Hark: Show Server Log"
+        "title": "Show Server Log",
+        "category": "Hark"
       },
       {
         "command": "harkmcp.rotateToken",
-        "title": "Hark: Issue a New Token"
+        "title": "Issue a New Token",
+        "category": "Hark"
+      },
+      {
+        "command": "harkmcp.openSettings",
+        "title": "Settings",
+        "category": "Hark"
       }
     ],
     "menus": {
-      "view/title": [
+      "commandPalette": [
         {
-          "command": "harkmcp.newConversation",
-          "when": "view == harkmcp.chat",
-          "group": "navigation"
+          "command": "harkmcp.openSettings",
+          "when": "false"
         }
       ]
     },
@@ -97,12 +122,12 @@
         "harkmcp.autoStart": {
           "type": "boolean",
           "default": true,
-          "description": "Start the harkmcp server when VS Code opens."
+          "description": "Start harkmcp when VS Code opens. It keeps running in the background after VS Code closes; stop it from the Hark menu."
         },
         "harkmcp.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the harkmcp executable. Empty: use the bundled one, then PATH, then download it from GitHub Releases."
+          "description": "Path to harkmcp.exe. Empty: the one bundled with this extension, then PATH."
         },
         "harkmcp.port": {
           "type": "number",
@@ -166,11 +191,6 @@
           "type": "boolean",
           "default": true,
           "description": "Pop a notification when Hark writes and the chat is hidden."
-        },
-        "harkmcp.showTerminal": {
-          "type": "boolean",
-          "default": false,
-          "description": "Also show Hark's commands in a VS Code terminal. Off: commands run headless and appear in the Hark chat with their live output."
         }
       }
     }

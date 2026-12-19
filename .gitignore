@@ -9,3 +9,5 @@ vscode/node_modules/
 vscode/out/
 vscode/bin/
 *.vsix
+server/harkmcp
+server/harkmcp.exe
