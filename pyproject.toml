@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harkmcp"
+version = "0.1.0"
+description = "An MCP server that lets Hark reach your computer remotely, with a VS Code chat."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "mcp>=1.12,<2",
+  "uvicorn>=0.30",
+  "starlette>=0.37",
+  "anyio>=4",
+  "psutil>=5.9",
+  "mss>=9",
+  "pillow>=10",
+  "pyperclip>=1.8",
+  "pyautogui>=0.9.54",
+  "send2trash>=1.8",
+  "pygetwindow>=0.0.9; sys_platform == 'win32'",
+]
+
+[project.scripts]
+harkmcp = "harkmcp.__main__:main"
+
+[tool.setuptools]
+packages = ["harkmcp"]

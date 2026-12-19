@@ -1,0 +1,61 @@
+name: Release
+# Push a tag like v0.1.0 to build harkmcp.exe (and macOS/Linux builds) plus the VS Code extension.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: win32-x64, file: harkmcp-win32-x64.exe }
+          - { os: ubuntu-latest, target: linux-x64, file: harkmcp-linux-x64 }
+          - { os: macos-14, target: darwin-arm64, file: harkmcp-darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install . pyinstaller
+      - run: python packaging/build_exe.py
+      - name: Executable starts
+        shell: bash
+        run: ./dist/${{ matrix.file }} --version
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.target }}", path: "dist/${{ matrix.file }}" }
+
+  vsix:
+    needs: exe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/download-artifact@v4
+        with: { path: exes }
+      - name: Package one extension per platform, each with its executable inside
+        working-directory: vscode
+        run: |
+          npm ci
+          npm run compile
+          mkdir -p ../out
+          for target in win32-x64 linux-x64 darwin-arm64; do
+            rm -rf bin && mkdir bin
+            cp ../exes/$target/* bin/
+            chmod +x bin/* || true
+            npx vsce package --target $target -o ../out/harkmcp-$target.vsix
+          done
+          rm -rf bin
+          npx vsce package -o ../out/harkmcp-universal.vsix
+          cp ../exes/*/* ../out/
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}
+          generate_release_notes: true

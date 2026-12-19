@@ -1,0 +1,190 @@
+{
+  "name": "harkmcp",
+  "displayName": "Hark MCP",
+  "description": "Let Hark reach this computer remotely over MCP. Hark's messages and commands show up as a saved chat in VS Code, and its commands run in a visible terminal.",
+  "version": "0.1.0",
+  "publisher": "BolinoIR",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BolinoIR/harkmcp"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "hark",
+    "mcp",
+    "remote",
+    "agent",
+    "terminal"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "harkmcp",
+          "title": "Hark",
+          "icon": "media/hark.svg"
+        }
+      ]
+    },
+    "views": {
+      "harkmcp": [
+        {
+          "type": "webview",
+          "id": "harkmcp.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "harkmcp.openChat",
+        "title": "Hark: Open Chat"
+      },
+      {
+        "command": "harkmcp.start",
+        "title": "Hark: Start Server"
+      },
+      {
+        "command": "harkmcp.stop",
+        "title": "Hark: Stop Server"
+      },
+      {
+        "command": "harkmcp.restart",
+        "title": "Hark: Restart Server"
+      },
+      {
+        "command": "harkmcp.copyConnection",
+        "title": "Hark: Copy Connection Details"
+      },
+      {
+        "command": "harkmcp.newConversation",
+        "title": "Hark: New Conversation",
+        "icon": "$(add)"
+      },
+      {
+        "command": "harkmcp.showLog",
+        "title": "Hark: Show Server Log"
+      },
+      {
+        "command": "harkmcp.rotateToken",
+        "title": "Hark: Issue a New Token"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "harkmcp.newConversation",
+          "when": "view == harkmcp.chat",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Hark MCP",
+      "properties": {
+        "harkmcp.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the harkmcp server when VS Code opens."
+        },
+        "harkmcp.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the harkmcp executable. Empty: use the bundled one, then PATH, then download it from GitHub Releases."
+        },
+        "harkmcp.port": {
+          "type": "number",
+          "default": 8765,
+          "description": "Local port for the server."
+        },
+        "harkmcp.tunnel": {
+          "type": "string",
+          "enum": [
+            "cloudflare-quick",
+            "cloudflare-named",
+            "none"
+          ],
+          "default": "cloudflare-quick",
+          "enumDescriptions": [
+            "Free trycloudflare.com URL, changes each start.",
+            "Your own named Cloudflare tunnel with a fixed hostname (set harkmcp.tunnelName).",
+            "No tunnel; bring your own (Tailscale Funnel, ngrok, port forward) and set harkmcp.publicUrl."
+          ],
+          "description": "How Hark reaches this computer."
+        },
+        "harkmcp.tunnelName": {
+          "type": "string",
+          "default": "",
+          "description": "Named Cloudflare tunnel to run."
+        },
+        "harkmcp.publicUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Your public https URL (named tunnel or your own), shown in the chat and copied for Hark."
+        },
+        "harkmcp.confirmCommands": {
+          "type": "boolean",
+          "default": false,
+          "description": "Ask before running each command Hark sends."
+        },
+        "harkmcp.readOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hark can look but not change: no writes, commands, or mouse/keyboard."
+        },
+        "harkmcp.allowInputControl": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let Hark move the mouse and type."
+        },
+        "harkmcp.allowScreenshots": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let Hark take screenshots."
+        },
+        "harkmcp.allowedFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Limit file access to these folders. Empty: no limit."
+        },
+        "harkmcp.notifyOnMessage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pop a notification when Hark writes and the chat is hidden."
+        },
+        "harkmcp.showTerminal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also show Hark's commands in a VS Code terminal. Off: commands run headless and appear in the Hark chat with their live output."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}
