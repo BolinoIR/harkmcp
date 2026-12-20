@@ -28,6 +28,10 @@ type Config struct {
 	HarkNotify        bool          `json:"hark_notify,omitempty"`     // forward VS Code replies to Hark
 	// HarkNotifyText is the message posted to Hark; [MESSAGE] is replaced by what the user wrote.
 	HarkNotifyText string `json:"hark_notify_text,omitempty"`
+	// HarkGuardPercent: warn and ask Hark for AGENTS.md/HANDOFF.md below this much usage left (default 10, -1 off).
+	HarkGuardPercent int `json:"hark_guard_percent,omitempty"`
+	// HarkNoIDEContext stops adding the VS Code context line to messages sent to Hark.
+	HarkNoIDEContext bool `json:"hark_no_ide_context,omitempty"`
 	// legacy single-account fields (0.4.x), migrated into HarkAccounts on load
 	HarkSession           string   `json:"hark_session,omitempty"`
 	HarkConversation      string   `json:"hark_conversation,omitempty"`
@@ -77,7 +81,7 @@ func newToken() string { return "hark_" + randomString(32) }
 func loadConfig() (*Config, error) {
 	_ = os.MkdirAll(homeDir(), 0o700)
 	c := &Config{Host: "127.0.0.1", Port: 8765, AllowShell: true, AllowInputControl: true,
-		AllowScreenshots: true, MaxOutputChars: 100_000, Tunnel: "quick"}
+		AllowScreenshots: true, MaxOutputChars: 30_000, Tunnel: "quick"}
 	if b, err := os.ReadFile(configPath()); err == nil {
 		if err := json.Unmarshal(b, c); err != nil {
 			return nil, err
@@ -96,8 +100,8 @@ func loadConfig() (*Config, error) {
 	if c.Host == "" {
 		c.Host = "127.0.0.1"
 	}
-	if c.MaxOutputChars == 0 {
-		c.MaxOutputChars = 100_000
+	if c.MaxOutputChars == 0 || c.MaxOutputChars == 100_000 {
+		c.MaxOutputChars = 30_000
 	}
 	if c.Tunnel == "" {
 		c.Tunnel = "quick"

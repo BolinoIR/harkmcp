@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { HOME } from './server';
 import { HarkAccounts } from './harkAccounts';
-import { Bridge, ChatEvent } from './bridge';
+import { Bridge, ChatEvent, ideContext } from './bridge';
 
 interface Banner { level: 'warn' | 'info'; html: string; action?: string; label?: string }
 
@@ -31,9 +31,22 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge, private readonly accounts: HarkAccounts) {
     accounts.onChange(snap => this.post({ type: 'accounts', ...snap }));
+    ctx.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor(() => this.pushIde()),
+      vscode.window.onDidChangeTextEditorSelection(() => this.pushIde()),
+      vscode.languages.onDidChangeDiagnostics(() => this.pushIde()),
+      vscode.workspace.onDidChangeConfiguration(e => e.affectsConfiguration('harkmcp.sendIdeContext') && this.pushIde()));
     bridge.onChange(({ events, reset }) => {
       if (reset) { this.events.clear(); }
-      for (const e of events) { this.events.set(e.id, e); }
+      for (const e of events) {
+        const fresh = !reset && !this.events.has(e.id) && Date.now() - new Date((e as any).t || 0).getTime() < 60_000;
+        this.events.set(e.id, e);
+        if (fresh && e.kind === 'usage_guard') {
+          void vscode.window.showWarningMessage(`Hark: ${e.text}`, 'Switch account…').then(a => a && vscode.commands.executeCommand('harkmcp.switchAndHandoff'));
+        } else if (fresh && e.kind === 'hark_form') {
+          void vscode.window.showInformationMessage(`Hark: ${e.text}`, 'Copy harkmcp token').then(a => a && vscode.commands.executeCommand('harkmcp.copyToken'));
+        }
+      }
       if (this.viewing === 'current' && (events.length || reset)) {
         this.post(reset ? { type: 'all', events: this.sorted() } : { type: 'events', events });
       }
@@ -45,6 +58,18 @@ export class ChatView implements vscode.WebviewViewProvider {
 
   private sorted(): ChatEvent[] { return [...this.events.values()].sort((a, b) => a.seq - b.seq); }
   private post(msg: unknown): void { void this.view?.webview.postMessage(msg); }
+
+  private ideTimer: NodeJS.Timeout | undefined;
+  /** Shows the context pill in the composer: what goes to Hark with the next message. */
+  pushIde(): void {
+    clearTimeout(this.ideTimer);
+    this.ideTimer = setTimeout(() => {
+      const on = vscode.workspace.getConfiguration('harkmcp').get<boolean>('sendIdeContext', true);
+      const c = ideContext();
+      this.post({ type: 'ide', enabled: on, file: c.active_file ? path.basename(c.active_file) : '', full: c.active_file,
+        line: c.line, selected: c.selection ? c.selection.split('\n').length : 0, errors: c.errors, warnings: c.warnings, branch: c.git_branch });
+    }, 250);
+  }
 
   private notifyNew(events: ChatEvent[], reset: boolean) {
     if (reset || this.view?.visible || !vscode.workspace.getConfiguration('harkmcp').get<boolean>('notifyOnMessage')) { return; }
@@ -89,11 +114,13 @@ export class ChatView implements vscode.WebviewViewProvider {
             this.post({ type: 'all', events: this.viewing === 'current' ? this.sorted() : await this.bridge.conversation(this.viewing),
               readonly: this.viewing !== 'current' });
             this.pushState();
+            this.pushIde();
             this.post({ type: 'accounts', ...this.accounts.state });
             void this.accounts.load();
             break;
           case 'send': {
-            try { await this.bridge.reply(m.text || '', m.files || []); this.post({ type: 'sent' }); }
+            const ide = m.ide !== false && vscode.workspace.getConfiguration('harkmcp').get<boolean>('sendIdeContext', true) ? ideContext() : undefined;
+            try { await this.bridge.reply(m.text || '', m.files || [], ide); this.post({ type: 'sent' }); }
             catch (e: any) { this.post({ type: 'send-failed', text: m.text, files: m.files }); throw e; }
             break;
           }
@@ -149,6 +176,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       'ngrok': 'harkmcp.setupNgrok',
       'link-hark': 'harkmcp.linkHark', 'toggle-notify': 'harkmcp.toggleHarkNotify', 'accounts': 'harkmcp.harkAccounts',
       'pick-chat': 'harkmcp.pickNotifyChat', 'add-account': 'harkmcp.addHarkAccount', 'notify-text': 'harkmcp.editNotifyText',
+      'switch-account': 'harkmcp.switchAndHandoff',
     };
     if (map[cmd]) { await vscode.commands.executeCommand(map[cmd]); }
     this.pushState();
@@ -207,6 +235,7 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
 <div class="composer">
   <div class="waiting" id="waiting"><span class="dot"></span>Hark is waiting for your reply</div>
   <div class="chips" id="chips"></div>
+  <div class="ctx" id="ctx"></div>
   <div class="box" id="box">
     <button class="attach" id="attach" data-act="attach" title="Attach files (or paste / drop them)">${ICONS.clip}</button>
     <textarea id="input" rows="1" placeholder="Reply to Hark…"></textarea>

@@ -315,7 +315,7 @@ loop:
 	}
 	secs := float64(time.Since(start).Milliseconds()) / 1000
 	text, _ := out.snapshot()
-	res := &CmdResult{Output: clip(text, a.cfg.MaxOutputChars), Seconds: secs, Cwd: cwd, TimedOut: timedOut}
+	res := &CmdResult{Output: clip(leanOutput(text), a.cfg.MaxOutputChars), Seconds: secs, Cwd: cwd, TimedOut: timedOut}
 	if !timedOut {
 		code := 0
 		if ee, ok := waitErr.(*exec.ExitError); ok {

@@ -53,7 +53,11 @@ func findNgrok() (string, error) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		ext = "zip"
 	}
-	u := fmt.Sprintf("https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-%s-%s.%s", runtime.GOOS, runtime.GOARCH, ext)
+	goos := runtime.GOOS
+	if goos == "android" {
+		goos = "linux"
+	}
+	u := fmt.Sprintf("https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-%s-%s.%s", goos, runtime.GOARCH, ext)
 	log.Printf("tunnel: downloading ngrok agent from %s", u)
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(u)

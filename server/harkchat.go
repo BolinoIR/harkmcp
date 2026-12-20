@@ -79,6 +79,9 @@ type HarkLink struct {
 	lastSent     time.Time
 	lastError    string
 	info         map[string]*AccountInfo // by account id
+	guarded      map[string]string       // account id -> meter|reset already warned about
+	ide          *IDEContext
+	formsSeen    map[string]bool
 	watchCancel  context.CancelFunc
 }
 
@@ -441,6 +444,12 @@ func (h *HarkLink) forward(ctx context.Context) {
 	if !strings.Contains(tmpl, "[MESSAGE]") {
 		msg = tmpl + "\n\n" + joined
 	}
+	if ide := h.ideLine(); ide != "" {
+		msg += "\n\n" + ide
+	}
+	if g := h.guardCheck(acc); g != "" {
+		msg += "\n\n" + g
+	}
 	cid, err := h.send(ctx, acc, msg, files...)
 	h.mu.Lock()
 	if err != nil {
@@ -471,6 +480,7 @@ type harkMsg struct {
 	Stream  bool
 	Narr    string
 	Tools   []string
+	Forms   []map[string]any // tool calls waiting on a form (request_secret and the like)
 	Running bool
 	Answers bool
 	Time    int64
@@ -586,6 +596,11 @@ func parseHistory(data []byte) []harkMsg {
 				if isRunning(st) {
 					hm.Running = true
 				}
+				if st == "waiting_for_input" || tc["userInputRequest"] != nil {
+					if tc["userInputResolution"] == nil || st == "waiting_for_input" {
+						hm.Forms = append(hm.Forms, tc)
+					}
+				}
 				label := toolLabel(name)
 				if st != "" {
 					label += " · " + st
@@ -669,6 +684,7 @@ func (h *HarkLink) watch(acc *HarkAccount, cid, sent string) {
 				if m.Role == "user" {
 					continue
 				}
+				h.noticeForms(cid, m.Forms)
 				sawHark = true
 				if m.Narr != "" {
 					steps = append(steps, "• "+m.Narr)

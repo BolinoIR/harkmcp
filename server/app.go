@@ -173,8 +173,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /bridge/reply", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 400<<20)
 		var body struct {
-			Text  string         `json:"text"`
-			Files []attachmentIn `json:"files"`
+			Text  string          `json:"text"`
+			Files []attachmentIn  `json:"files"`
+			IDE   json.RawMessage `json:"ide"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "bad request: " + err.Error()})
@@ -201,6 +202,7 @@ func (a *App) routes() http.Handler {
 			}
 			files = append(files, att)
 		}
+		a.hark.SetIDE(body.IDE)
 		ev := b.Add(Event{Role: "user", Text: text, Files: files})
 		a.hark.Kick()
 		writeJSON(w, 200, map[string]any{"ok": true, "event": ev})
@@ -246,6 +248,13 @@ func (a *App) routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"conversations": convs})
 	}))
 	// link: choose the active account, its notify chat, on/off, the message text; optional test send.
+	mux.HandleFunc("POST /bridge/hark/handoff", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.hark.Handoff(r.Context()); err != nil {
+			writeJSON(w, 502, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}))
 	mux.HandleFunc("POST /bridge/hark/link", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Account      *string `json:"account"`

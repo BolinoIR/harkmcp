@@ -114,7 +114,7 @@ export class Bridge implements vscode.Disposable {
     }
   }
 
-  reply(text: string, files?: OutgoingFile[]) { return this.call('/bridge/reply', { text, files: files || [] }, 120_000); }
+  reply(text: string, files?: OutgoingFile[], ide?: unknown) { return this.call('/bridge/reply', { text, files: files || [], ide: ide ?? null }, 120_000); }
   newConversation() { return this.call('/bridge/new', {}); }
   async history(): Promise<{ name: string; started: string; preview: string; messages: number }[]> {
     return (await this.call<{ conversations: any[] }>('/bridge/conversations')).conversations;
@@ -258,4 +258,36 @@ async function showDiff(file: string, newContent: string, title?: string) {
     return { accepted: true, edited_by_user: final !== newContent };
   }
   return { accepted: false };
+}
+
+/** A compact snapshot of where the user is in VS Code, sent along with their messages to Hark. */
+export function ideContext() {
+  const ed = vscode.window.activeTextEditor;
+  const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs)
+    .map(t => (t.input as any)?.uri?.fsPath).filter(Boolean).slice(0, 30);
+  let errors = 0, warnings = 0;
+  const problems: string[] = [];
+  for (const [uri, ds] of vscode.languages.getDiagnostics()) {
+    for (const d of ds) {
+      if (d.severity === vscode.DiagnosticSeverity.Error) {
+        errors++;
+        if (problems.length < 5) { problems.push(`${vscode.workspace.asRelativePath(uri)}:${d.range.start.line + 1} ${d.message.split('\n')[0]}`); }
+      } else if (d.severity === vscode.DiagnosticSeverity.Warning) { warnings++; }
+    }
+  }
+  let branch = '';
+  try {
+    const git = vscode.extensions.getExtension('vscode.git')?.exports?.getAPI?.(1);
+    const repo = git?.repositories?.find((r: any) => ed && ed.document.uri.fsPath.startsWith(r.rootUri.fsPath)) ?? git?.repositories?.[0];
+    branch = repo?.state?.HEAD?.name ?? '';
+  } catch { /* git extension not ready */ }
+  return {
+    workspace_folders: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [],
+    active_file: ed?.document.uri.scheme === 'file' ? ed.document.uri.fsPath : '',
+    language: ed?.document.languageId ?? '',
+    line: ed ? ed.selection.active.line + 1 : 0,
+    selection: ed && !ed.selection.isEmpty ? ed.document.getText(ed.selection).slice(0, 4000) : '',
+    unsaved_changes: ed?.document.isDirty ?? false,
+    open_tabs: tabs, errors, warnings, problems, git_branch: branch,
+  };
 }

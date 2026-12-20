@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.6.1"
+var version = "0.7.0"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 

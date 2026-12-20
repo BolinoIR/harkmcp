@@ -298,3 +298,44 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .att:hover { border-color: var(--vscode-focusBorder); }
 .att svg { width: 14px; height: 14px; flex: none; }
 .att .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 0.7: IDE context pill, usage guard, polish ---------- */
+.ctx { display: none; margin-bottom: 6px; }
+.ctx button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 1px dashed var(--border); background: transparent;
+  color: var(--muted); font: inherit; font-size: 11px; padding: 3px 8px; border-radius: 99px; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.ctx button:hover { color: var(--fg, inherit); background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.12)); }
+.ctx svg { width: 12px; height: 12px; flex: none; }
+.ctx .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; font-family: var(--vscode-editor-font-family, monospace); }
+.ctx .err { color: var(--vscode-errorForeground, #f14c4c); }
+.ctx .dotsep { opacity: .5; }
+.ctx .state { margin-left: 2px; padding: 0 6px; border-radius: 99px; background: var(--vscode-badge-background, rgba(128,128,128,.25)); color: var(--vscode-badge-foreground, inherit); font-size: 10px; }
+.ctx.off button { opacity: .55; text-decoration: line-through; text-decoration-color: rgba(128,128,128,.6); }
+.ctx.off .state { text-decoration: none; background: transparent; border: 1px solid var(--border); }
+
+.guard { margin: 14px 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--vscode-editorWarning-foreground, #cca700);
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 9%, transparent); animation: rise .25s ease-out; }
+.guard .g-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.guard .g-head svg { width: 15px; height: 15px; color: var(--vscode-editorWarning-foreground, #cca700); }
+.guard .g-head time { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+.guard .g-body { margin: 6px 0 8px; font-size: 12px; line-height: 1.5; }
+.guard .g-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.guard .g-acts span { color: var(--muted); font-size: 11px; }
+.sys.warn span { color: var(--vscode-editorWarning-foreground, #cca700); border-color: currentColor; }
+
+/* polish */
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.msg, .shot, .sys { animation: rise .18s ease-out; }
+.box { transition: border-color .15s, box-shadow .15s; }
+.box:focus-within { border-color: var(--vscode-focusBorder, #007fd4); box-shadow: 0 0 0 1px var(--vscode-focusBorder, #007fd4) inset; }
+.send { transition: transform .1s, opacity .15s; }
+.send:active { transform: scale(.92); }
+.msg.user .bubble { box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+#log { scroll-behavior: smooth; }
+#log::-webkit-scrollbar { width: 8px; }
+#log::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background, rgba(128,128,128,.3)); border-radius: 8px; }
+#log::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground, rgba(128,128,128,.45)); }
+.att-img { transition: transform .15s; }
+.att-img:hover { transform: scale(1.02); }
+@media (prefers-reduced-motion: reduce) { .msg, .shot, .sys, .guard { animation: none; } #log { scroll-behavior: auto; } }
+.guard.form { border-color: var(--vscode-focusBorder, #007fd4); background: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 8%, transparent); }
+.guard.form .g-head svg { color: var(--vscode-focusBorder, #007fd4); }

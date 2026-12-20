@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -144,6 +144,12 @@
         "command": "harkmcp.editNotifyText",
         "title": "Edit the Message Sent to Hark",
         "category": "Hark"
+      },
+      {
+        "command": "harkmcp.switchAndHandoff",
+        "title": "Continue in Another Hark Account",
+        "category": "Hark",
+        "icon": "$(arrow-swap)"
       }
     ],
     "menus": {
@@ -247,6 +253,11 @@
           "type": "string",
           "default": "",
           "description": "Your free ngrok static domain (e.g. name.ngrok-free.app). The authtoken is kept in ~/.harkmcp/config.json, set with \"Hark: Set Up ngrok\"."
+        },
+        "harkmcp.sendIdeContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send a short note of your VS Code context (workspace, file and line, selection, errors) with each message to Hark."
         }
       }
     }

@@ -29,8 +29,8 @@ var lastShot struct {
 type ScreenshotIn struct {
 	Monitor     int    `json:"monitor,omitempty" jsonschema:"0 = all monitors (default), 1 = primary, 2 = next"`
 	WindowTitle string `json:"window_title,omitempty" jsonschema:"capture only the first window whose title contains this, e.g. Visual Studio Code"`
-	MaxWidth    int    `json:"max_width,omitempty" jsonschema:"shrink to this width (default 1600)"`
-	Quality     int    `json:"quality,omitempty" jsonschema:"JPEG quality 1-100 (default 75)"`
+	MaxWidth    int    `json:"max_width,omitempty" jsonschema:"shrink to this width (default 1280)"`
+	Quality     int    `json:"quality,omitempty" jsonschema:"JPEG quality 1-100 (default 60)"`
 	HideInChat  bool   `json:"hide_in_chat,omitempty" jsonschema:"don't show it in the user's VS Code chat"`
 }
 
@@ -121,7 +121,7 @@ func (a *App) addScreenTools() {
 			}
 			maxW := in.MaxWidth
 			if maxW <= 0 {
-				maxW = 1600
+				maxW = 1280
 			}
 			var out image.Image = img
 			scale := 1.0
@@ -133,7 +133,7 @@ func (a *App) addScreenTools() {
 			}
 			q := in.Quality
 			if q <= 0 || q > 100 {
-				q = 75
+				q = 60
 			}
 			var buf bytes.Buffer
 			if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: q}); err != nil {

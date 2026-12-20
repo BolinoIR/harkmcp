@@ -96,6 +96,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     }),
     vscode.commands.registerCommand('harkmcp.linkHark', () => accounts.link()),
     vscode.commands.registerCommand('harkmcp.harkAccounts', () => accounts.manage()),
+    vscode.commands.registerCommand('harkmcp.switchAndHandoff', () => accounts.switchAndHandoff()),
     vscode.commands.registerCommand('harkmcp.addHarkAccount', () => accounts.add()),
     vscode.commands.registerCommand('harkmcp.pickNotifyChat', () => accounts.pickChat()),
     vscode.commands.registerCommand('harkmcp.toggleHarkNotify', () => accounts.toggle()),

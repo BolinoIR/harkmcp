@@ -20,6 +20,7 @@
     dot: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="2.5"/></svg>',
     copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3 10.5V3.5A1 1 0 0 1 4 2.5h6.5"/></svg>',
     image: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1.2"/><path d="M14 11l-3.5-3.5L4 13"/></svg>',
+    code: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>',
     warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.6v.1" stroke-linecap="round"/></svg>',
   };
 
@@ -180,8 +181,15 @@
         if (!src && e.media) vscode.postMessage({ type: 'media', name: e.media });
         html.push(`<div class="shot" data-id="${e.id}">${src ? `<img src="${src}" alt="${esc(e.text)}" data-act="zoom">` : '<img alt="">'}
           <div class="cap">${I.image}<span>${esc(e.text)}</span><span>·</span><time>${timeOf(e.t)}</time></div></div>`);
+      } else if (e.kind === 'hark_form') {
+        html.push(`<div class="guard form" data-id="${e.id}"><div class="g-head">${I.key || I.warn}<b>Hark is waiting on a form</b><time>${timeOf(e.t)}</time></div>
+          <div class="g-body">${esc(e.text)}</div>${readonly ? '' : '<div class="g-acts"><button class="btn" data-act="copy-token">Copy harkmcp token</button><span>Paste it into Hark\'s secure form, never into the chat.</span></div>'}</div>`);
+      } else if (e.kind === 'usage_guard') {
+        html.push(`<div class="guard" data-id="${e.id}"><div class="g-head">${I.warn || '⚠'}<b>Hark usage is running low</b><time>${timeOf(e.t)}</time></div>
+          <div class="g-body">${esc(e.text)}</div>
+          ${readonly ? '' : '<div class="g-acts"><button class="btn" data-act="switch-account">Switch account…</button><span>You pick the account. Hark there reads AGENTS.md and HANDOFF.md and catches up.</span></div>'}</div>`);
       } else {
-        html.push(`<div class="sys"><span title="${esc(e.text)}">${esc(e.text)} · ${timeOf(e.t)}</span></div>`);
+        html.push(`<div class="sys${e.kind === 'warning' ? ' warn' : ''}"><span title="${esc(e.text)}">${esc(e.text)} · ${timeOf(e.t)}</span></div>`);
       }
       prevRole = e.role;
     }
@@ -242,13 +250,27 @@
   function send() {
     const text = input.value.trim();
     if ((!text && !pending.length) || readonly) return;
-    vscode.postMessage({ type: 'send', text, files: pending.map(f => ({ name: f.name, path: f.path, data: f.data, mime: f.mime })) });
+    vscode.postMessage({ type: 'send', ide: ideOn, text, files: pending.map(f => ({ name: f.name, path: f.path, data: f.data, mime: f.mime })) });
     input.value = '';
     pending = []; renderChips();
     autosize();
   }
   const fmtSize = n => n == null ? '' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
   const isImg = n => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(n || '');
+  let ideOn = true, ide = null;
+  const ctxEl = $('#ctx');
+  function renderIde() {
+    if (!ctxEl) return;
+    if (!ide || !ide.enabled || (!ide.file && !ide.errors)) { ctxEl.style.display = 'none'; return; }
+    const bits = [];
+    if (ide.file) bits.push(`<span class="nm">${esc(ide.file)}${ide.line ? ':' + ide.line : ''}</span>`);
+    if (ide.selected) bits.push(`<small>${ide.selected} line${ide.selected > 1 ? 's' : ''} selected</small>`);
+    if (ide.errors) bits.push(`<small class="err">${ide.errors} error${ide.errors > 1 ? 's' : ''}</small>`);
+    if (ide.branch) bits.push(`<small>⎇ ${esc(ide.branch)}</small>`);
+    ctxEl.className = 'ctx' + (ideOn ? '' : ' off');
+    ctxEl.innerHTML = `<button data-act="ide-toggle" title="${ideOn ? 'Hark gets this context with your message. Click to leave it out.' : 'Context left out. Click to include it.'}">${I.code || '‹›'}${bits.join('<span class="dotsep">·</span>')}<span class="state">${ideOn ? 'context on' : 'context off'}</span></button>`;
+    ctxEl.style.display = 'flex';
+  }
   function renderChips() {
     chipsEl.innerHTML = pending.map((f, i) => `<span class="chip" title="${esc(f.path || f.name)}">${f.preview ? `<img src="${f.preview}" alt="">` : I.file}
       <span class="nm">${esc(f.name)}</span><small>${fmtSize(f.size)}</small><button class="x" data-act="unattach" data-i="${i}" title="Remove">${I.x}</button></span>`).join('');
@@ -325,6 +347,7 @@
       }
       case 'attach': vscode.postMessage({ type: 'pick-files' }); break;
       case 'unattach': pending.splice(+t.dataset.i, 1); renderChips(); break;
+      case 'ide-toggle': ideOn = !ideOn; renderIde(); break;
       case 'open-file': vscode.postMessage({ type: 'open-file', media: t.dataset.media, mime: t.dataset.mime }); break;
       case 'zoom-att': lightbox.querySelector('img').src = t.src; lightbox.classList.add('open'); break;
       case 'toggle-live': {
@@ -356,6 +379,7 @@
         input.placeholder = readonly ? 'Earlier conversation (read only)' : 'Reply to Hark…';
         autosize(); render(true); renderStatus(); break;
       case 'events': for (const e of m.events) events.set(e.id, e); render(false); break;
+      case 'ide': ide = m; renderIde(); break;
       case 'state':
         status = m.status || null; connected = !!m.connected; waiting = !!m.waiting;
         renderStatus(); renderBanners(m.banners);

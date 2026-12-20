@@ -204,4 +204,28 @@ export class HarkAccounts {
       }
     } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
   }
+
+  /** The usage guard's "Switch account" button: the user picks an account, then Hark there is asked to catch up. */
+  async switchAndHandoff(): Promise<void> {
+    await this.load(true);
+    type Item = vscode.QuickPickItem & { id?: string; add?: boolean };
+    const items: Item[] = this.snap.accounts.filter(a => !a.active).map(a => ({
+      label: `$(account) ${a.email || a.label || a.id}`,
+      description: [a.plan, a.daily && `today ${meterText(a.daily)}`].filter(Boolean).join(' · '),
+      detail: `→ ${a.conversation_title || 'Main chat'}`, id: a.id,
+    }));
+    items.push({ label: '$(add) Add another account…', add: true });
+    const pick = await vscode.window.showQuickPick(items, { title: 'Continue in another Hark account',
+      placeHolder: 'Hark there will read AGENTS.md and HANDOFF.md and catch up on the project' });
+    if (!pick) { return; }
+    let id = pick.id;
+    if (pick.add) { const a = await this.add(); if (!a) { return; } id = a.id; }
+    try {
+      await this.bridge.call('/bridge/hark/link', { account: id, enabled: true });
+      await this.bridge.call('/bridge/hark/handoff', {}, 60_000);
+      await this.load();
+      const a = this.snap.accounts.find(x => x.id === id);
+      vscode.window.showInformationMessage(`Hark: switched to ${a?.email || 'the new account'} and asked it to catch up on the project.`);
+    } catch (e: any) { vscode.window.showErrorMessage(`Hark: ${e.message}`); }
+  }
 }

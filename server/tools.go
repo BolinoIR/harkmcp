@@ -24,7 +24,14 @@ processes, or anything hard to undo.
 
 GUI work: screenshot -> decide -> mouse_click / type_text / press_keys ->
 screenshot to verify. Mouse coordinates are in the last screenshot's pixels by
-default, so you can use what you see directly.`
+default, so you can use what you see directly.
+
+Save usage (the user's Hark budget is limited): prefer search_files and read_file
+with a line range over dumping whole files or long listings; pipe noisy commands
+through Select-Object -Last N (PowerShell) or tail; take screenshots only when you
+must see the screen, with a small max_width; don't re-read what you already know.
+Messages from the user may end with an [IDE] line (their open workspace, file and
+problems) and, when their usage runs low, a [Usage guard] note: follow it first.`
 
 // Tools that are chat traffic themselves, or too chatty, get no "activity" line in the chat.
 var quietTools = map[string]bool{
