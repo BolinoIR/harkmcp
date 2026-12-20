@@ -12,7 +12,8 @@ cat <<'TXT'
 
 harkmcp is installed. Next:
   harkmcp ngrok <your-ngrok-authtoken> [your-domain]   # once, for a stable public URL
-  harkmcp run                                          # start the server (keep Termux open)
+  harkmcp run --tunnel ngrok --background              # start the server in the background
   harkmcp connect                                      # prints the URL and token to add in Hark
+  harkmcp chat                                         # the Hark chat right here in Termux
 Screenshots and mouse/keyboard control are not available on Android; files, commands and chat work.
 TXT

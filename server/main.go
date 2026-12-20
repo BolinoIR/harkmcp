@@ -18,7 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var version = "0.7.0"
+var version = "0.7.1"
 
 const usage = `harkmcp %s — let Hark reach this computer over MCP.
 
@@ -36,6 +36,7 @@ Usage:
       --root DIR              only allow files under DIR (repeatable)
       --no-shell --no-input --no-screenshots
       --background            no console output (used by autostart and VS Code)
+  harkmcp chat                the Hark chat in this terminal (no VS Code needed)
   harkmcp status              is it running, the URL, tunnel state
   harkmcp connect             the URL and token to give Hark
   harkmcp stop                stop the running server
@@ -65,6 +66,8 @@ func main() {
 	switch cmd {
 	case "run":
 		run(cfg, args)
+	case "chat":
+		chatCLI(cfg)
 	case "token":
 		fmt.Println(cfg.Token)
 	case "rotate-token":
