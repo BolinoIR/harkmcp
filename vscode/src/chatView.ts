@@ -52,12 +52,19 @@ export class ChatView implements vscode.WebviewViewProvider {
       this.pushState();
       this.notifyNew(events, reset);
     });
-    bridge.onConnection(() => this.pushState());
+    bridge.onConnection(c => {
+      this.pushState();
+      if (c && this.offlineMiss && this.viewing === 'current') {
+        this.offlineMiss = false;
+        this.post({ type: 'all', events: this.sorted(), readonly: false });
+      }
+    });
   }
 
   private sorted(): ChatEvent[] { return [...this.events.values()].sort((a, b) => a.seq - b.seq); }
   private post(msg: unknown): void { void this.view?.webview.postMessage(msg); }
 
+  private offlineMiss = false;
   private ideTimer: NodeJS.Timeout | undefined;
   /** Shows the context pill in the composer: what goes to Hark with the next message. */
   pushIde(): void {
@@ -160,6 +167,9 @@ export class ChatView implements vscode.WebviewViewProvider {
           case 'command': await this.command(m.command); break;
         }
       } catch (e: any) {
+        // While the server is still starting, requests from the chat can't connect yet. That isn't
+        // worth a popup: the chat refreshes on its own once the server is up.
+        if ((e?.offline || !this.bridge.connected) && m.type !== 'send') { this.offlineMiss = true; return; }
         vscode.window.showWarningMessage(`Hark: ${e.message}`);
       }
     });

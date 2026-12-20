@@ -41,10 +41,17 @@ export class Bridge implements vscode.Disposable {
   }
 
   async call<T = any>(p: string, body?: unknown, timeoutMs = 10_000, extra?: Record<string, string>): Promise<T> {
-    const r = await fetch(`http://127.0.0.1:${this.port()}${p}`, {
-      method: body === undefined ? 'GET' : 'POST', headers: { ...this.headers(), ...(extra || {}) },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
-    });
+    let r: Response;
+    try {
+      r = await fetch(`http://127.0.0.1:${this.port()}${p}`, {
+        method: body === undefined ? 'GET' : 'POST', headers: { ...this.headers(), ...(extra || {}) },
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e: any) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') { throw e; }
+      // Nothing listening yet (the server is still starting) or it just stopped.
+      throw Object.assign(new Error('the harkmcp server isn\'t reachable yet'), { offline: true });
+    }
     if (!r.ok) {
       let msg = `HTTP ${r.status}`;
       try { const j: any = await r.json(); if (j?.error) { msg = j.error; } } catch { /* not json */ }
