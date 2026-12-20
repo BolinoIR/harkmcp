@@ -48,13 +48,14 @@ type Status struct {
 	Executable  string         `json:"executable"`
 	ReadOnly    bool           `json:"read_only"`
 	HarkLink    map[string]any `json:"hark_link,omitempty"`
+	ConvLink    ConvLink       `json:"conv_link"`
 }
 
 func (a *App) status() Status {
 	_, state, e := a.tunnel.Snapshot()
 	exe, _ := os.Executable()
 	return Status{Version: version, PID: os.Getpid(), Port: a.cfg.Port, URL: a.publicURL(), Tunnel: state,
-		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly, HarkLink: a.hark.Snapshot()}
+		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly, HarkLink: a.hark.Snapshot(), ConvLink: a.bridge.Link()}
 }
 
 func (a *App) writeStatus() {
@@ -169,6 +170,19 @@ func (a *App) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /bridge/new", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"archived": b.NewConversation()})
+	}))
+	mux.HandleFunc("POST /bridge/resume", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		archived, err := b.Resume(body.Name)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		l := b.Link()
+		writeJSON(w, 200, map[string]any{"ok": true, "archived": archived, "link": l, "followed": a.hark.FollowLink(l)})
 	}))
 	mux.HandleFunc("POST /bridge/reply", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 400<<20)
@@ -285,6 +299,10 @@ func (a *App) routes() http.Handler {
 		if err := c.save(); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
+		}
+		// Choosing a chat re-links the live local conversation to it.
+		if acc != nil && (body.Account != nil || body.Conversation != nil) && acc.Conversation != "" {
+			b.SetLink(a.hark.linkFor(acc, acc.Conversation))
 		}
 		if body.Test {
 			if _, err := a.hark.send(r.Context(), acc, "harkmcp is linked: what you write in the VS Code Hark chat will arrive here."); err != nil {

@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,38 +61,129 @@ func currentPath() string {
 	return filepath.Join(convDir(), "current.jsonl")
 }
 
+// ConvLink ties a local conversation to a Hark account and chat.
+type ConvLink struct {
+	Account      string `json:"account,omitempty"`
+	AccountLabel string `json:"account_label,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Title        string `json:"title,omitempty"`
+}
+
+func metaPath(conv string) string { return strings.TrimSuffix(conv, ".jsonl") + ".meta.json" }
+
+func readLink(conv string) ConvLink {
+	var l ConvLink
+	if b, err := os.ReadFile(metaPath(conv)); err == nil {
+		_ = json.Unmarshal(b, &l)
+	}
+	return l
+}
+
+// Link is the Hark chat the live conversation is tied to (empty when none yet).
+func (b *Bridge) Link() ConvLink { return readLink(currentPath()) }
+
+// SetLink ties the live conversation to a Hark chat.
+func (b *Bridge) SetLink(l ConvLink) {
+	if l == b.Link() {
+		return
+	}
+	data, _ := json.MarshalIndent(l, "", "  ")
+	_ = os.WriteFile(metaPath(currentPath()), data, 0o600)
+	b.mu.Lock()
+	b.notify()
+	b.mu.Unlock()
+}
+
 func now() string { return time.Now().Format(time.RFC3339) }
 
 func NewBridge() *Bridge {
 	_ = os.MkdirAll(mediaDir(), 0o700)
 	b := &Bridge{changed: make(chan struct{}), epoch: randomString(6), results: map[string]map[string]any{},
 		extInfo: map[string]any{}}
-	if f, err := os.Open(currentPath()); err == nil {
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 64<<20)
-		for sc.Scan() {
-			var e Event
-			if json.Unmarshal(sc.Bytes(), &e) == nil {
-				b.events = append(b.events, &e)
-				if e.Seq > b.seq {
-					b.seq = e.Seq
-				}
-				if e.SeqUpdated > b.seq {
-					b.seq = e.SeqUpdated
-				}
-				if e.Role == "user" && e.ReadByHark && e.Seq > b.readUpto {
-					b.readUpto = e.Seq
-				}
-				// a command left "running" by a crash will never finish
-				if e.Role == "command" && e.Status == "running" {
-					e.Status = "error"
-					e.Output += "\n[harkmcp restarted before this finished]"
-				}
-			}
-		}
-		f.Close()
-	}
+	b.loadFrom(currentPath())
 	return b
+}
+
+// loadFrom replaces the events in memory with a saved conversation file. Caller holds mu (or owns b).
+func (b *Bridge) loadFrom(path string) {
+	b.events, b.seq, b.readUpto = nil, 0, 0
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		var e Event
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+		b.events = append(b.events, &e)
+		if e.Seq > b.seq {
+			b.seq = e.Seq
+		}
+		if e.SeqUpdated > b.seq {
+			b.seq = e.SeqUpdated
+		}
+		if e.Role == "user" && e.ReadByHark && e.Seq > b.readUpto {
+			b.readUpto = e.Seq
+		}
+		// a command left "running" by a crash will never finish
+		if e.Role == "command" && e.Status == "running" {
+			e.Status = "error"
+			e.Output += "\n[harkmcp restarted before this finished]"
+		}
+	}
+}
+
+// archiveCurrent moves current.jsonl into the history under a name from its first event. Caller holds mu.
+func (b *Bridge) archiveCurrent() string {
+	if len(b.events) == 0 {
+		_ = os.Remove(currentPath())
+		_ = os.Remove(metaPath(currentPath()))
+		return ""
+	}
+	base := strings.NewReplacer(":", "-", "+", "_").Replace(b.events[0].T[:19])
+	name := base + ".jsonl"
+	for i := 2; ; i++ {
+		if _, err := os.Stat(filepath.Join(convDir(), name)); os.IsNotExist(err) {
+			break
+		}
+		name = fmt.Sprintf("%s-%d.jsonl", base, i)
+	}
+	_ = os.Rename(currentPath(), filepath.Join(convDir(), name))
+	_ = os.Rename(metaPath(currentPath()), metaPath(filepath.Join(convDir(), name)))
+	return name
+}
+
+// Resume makes an earlier conversation the live one again (readable and writable);
+// the conversation that was live goes into the history.
+func (b *Bridge) Resume(name string) (string, error) {
+	name = filepath.Base(name)
+	if !strings.HasSuffix(name, ".jsonl") || name == "current.jsonl" {
+		return "", fmt.Errorf("not a saved conversation: %s", name)
+	}
+	src := filepath.Join(convDir(), name)
+	if _, err := os.Stat(src); err != nil {
+		return "", fmt.Errorf("conversation %s not found", name)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	hold := filepath.Join(convDir(), "resume.tmp.jsonl")
+	if err := os.Rename(src, hold); err != nil {
+		return "", err
+	}
+	_ = os.Rename(metaPath(src), metaPath(hold))
+	archived := b.archiveCurrent()
+	if err := os.Rename(hold, currentPath()); err != nil {
+		return "", err
+	}
+	_ = os.Rename(metaPath(hold), metaPath(currentPath()))
+	b.loadFrom(currentPath())
+	b.epoch = randomString(6)
+	b.notify()
+	return archived, nil
 }
 
 // notify wakes every waiter. Caller holds mu.
@@ -219,21 +311,18 @@ func (b *Bridge) WaitEvents(after int64, epoch string, timeout time.Duration) (e
 func (b *Bridge) NewConversation() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	archived := ""
-	if len(b.events) > 0 {
-		archived = strings.NewReplacer(":", "-", "+", "_").Replace(b.events[0].T[:19]) + ".jsonl"
-		_ = os.Rename(currentPath(), filepath.Join(convDir(), archived))
-	}
+	archived := b.archiveCurrent()
 	b.events, b.seq, b.readUpto, b.epoch = nil, 0, 0, randomString(6)
 	b.notify()
 	return archived
 }
 
 type ConvInfo struct {
-	Name     string `json:"name"`
-	Started  string `json:"started"`
-	Preview  string `json:"preview"`
-	Messages int    `json:"messages"`
+	Name     string   `json:"name"`
+	Started  string   `json:"started"`
+	Preview  string   `json:"preview"`
+	Messages int      `json:"messages"`
+	Link     ConvLink `json:"link"`
 }
 
 func (b *Bridge) ListConversations() []ConvInfo {
@@ -245,7 +334,10 @@ func (b *Bridge) ListConversations() []ConvInfo {
 			continue
 		}
 		evs := readConversation(p)
-		ci := ConvInfo{Name: filepath.Base(p)}
+		if strings.HasSuffix(p, ".meta.json") || filepath.Base(p) == "resume.tmp.jsonl" {
+			continue
+		}
+		ci := ConvInfo{Name: filepath.Base(p), Link: readLink(p)}
 		for _, e := range evs {
 			if ci.Started == "" {
 				ci.Started = e.T

@@ -7,6 +7,7 @@
   const lightbox = $('#lightbox'), toastEl = $('#toast'), roBar = $('#readonly');
 
   const I = {
+    link: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5l3-3"/><path d="M7 4.5l1.2-1.2a2.8 2.8 0 0 1 4 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 0 1-4-4L5 7.5"/></svg>',
     folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.75 4.25a1 1 0 0 1 1-1h3.3l1.5 1.5h5.7a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>',
     hark: '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2" width="2.2" height="12" rx="1.1"/><rect x="10.8" y="2" width="2.2" height="12" rx="1.1"/><rect x="3" y="7" width="10" height="2.2" rx="1.1"/></svg>',
     check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
@@ -247,6 +248,18 @@
     statusEl.className = 'status ' + cls;
     statusEl.innerHTML = `<span class="dot"></span><span>${esc(text)}</span>`;
     statusEl.title = title;
+    const cl = status && status.conv_link, clEl = $('#convlink');
+    if (clEl) {
+      if (cl && cl.conversation) {
+        clEl.style.display = 'inline-flex';
+        clEl.innerHTML = `${I.link}<span class="nm">${esc(cl.title || 'Hark chat')}</span>${cl.account_label ? acctTag({ account: cl.account_label }) : ''}`;
+        clEl.title = `This conversation is linked to the Hark chat “${cl.title || ''}”${cl.account_label ? ' on ' + cl.account_label : ''}. Click to link it to another chat.`;
+      } else if (status && status.hark_link && status.hark_link.enabled) {
+        clEl.style.display = 'inline-flex';
+        clEl.innerHTML = `${I.link}<span class="nm">Not linked yet</span>`;
+        clEl.title = 'Links to your Hark chat when you send the first message. Click to choose a chat now.';
+      } else { clEl.style.display = 'none'; }
+    }
     waitingEl.classList.toggle('on', waiting && !readonly);
     box.classList.toggle('attn', waiting && !readonly);
   }
@@ -392,6 +405,7 @@
         autosize(); render(true); renderStatus(); break;
       case 'events': for (const e of m.events) events.set(e.id, e); render(false); break;
       case 'ide': ide = m; renderIde(); break;
+      case 'toast': toast(m.text); break;
       case 'state':
         status = m.status || null; connected = !!m.connected; waiting = !!m.waiting;
         renderStatus(); renderBanners(m.banners);
@@ -408,8 +422,8 @@
       case 'history':
         histMenu.innerHTML = '<button data-act="back"><b>Current conversation</b></button><hr>' + (m.items.length ? m.items.map(i =>
           `<button class="hist" data-act="open-conv" data-name="${esc(i.name)}"><span>${esc(i.preview || '(no messages)')}</span>
-           <small>${esc(new Date(i.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))} · ${i.messages} messages</small></button>`).join('')
-          : '<div class="empty-hist">No earlier conversations yet. “New conversation” archives this one here.</div>');
+           <small>${esc(new Date(i.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))} · ${i.messages} messages${i.link && i.link.conversation ? ' · ↔ ' + esc(i.link.title || 'Hark chat') + (i.link.account_label ? ' (' + esc(i.link.account_label.split('@')[0]) + ')' : '') : ''}</small></button>`).join('')
+          : '<div class="empty-hist">No other conversations yet. “New conversation” keeps this one here. Open any of them to continue it.</div>');
         break;
       case 'focus': input.focus(); break;
     }

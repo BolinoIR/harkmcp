@@ -404,3 +404,11 @@ textarea::placeholder { color: var(--muted); }
 .acct-tag i { font-style: normal; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; font-size: 9px; font-weight: 600;
   background: var(--ac); color: #0b0d12; flex: none; }
 .user .meta .acct-tag { margin-right: 2px; }
+
+/* linked Hark chat (top bar) */
+.convlink { display: none; align-items: center; gap: 6px; min-width: 0; max-width: 55%; height: 26px; padding: 0 6px 0 8px; border-radius: 99px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--fg-2); font: 500 11.5px var(--sans); cursor: pointer; }
+.convlink:hover { background: var(--hover); color: var(--fg); }
+.convlink svg { width: 12px; height: 12px; flex: none; color: var(--accent-2); }
+.convlink .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .hist small { white-space: normal; }

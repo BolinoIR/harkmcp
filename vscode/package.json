@@ -2,7 +2,7 @@
   "name": "harkmcp",
   "displayName": "Hark MCP",
   "description": "Lets Hark reach this computer through harkmcp.exe. Hark's messages and every command it runs show up live in a saved chat you can reply in.",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "publisher": "BolinoIR",
   "license": "MIT",
   "icon": "media/icon.png",

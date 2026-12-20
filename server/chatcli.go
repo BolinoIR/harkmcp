@@ -174,6 +174,10 @@ func chatCLI(cfg *Config) {
 				time.Sleep(3 * time.Second)
 				continue
 			}
+			if ep, _ := r["epoch"].(string); epoch != "" && ep != epoch {
+				history = true
+				printed = map[string]string{}
+			}
 			var evs []Event
 			b, _ := json.Marshal(r["events"])
 			_ = json.Unmarshal(b, &evs)
@@ -197,7 +201,7 @@ func chatCLI(cfg *Config) {
 		case line == "":
 			continue
 		case line == "/help":
-			fmt.Println(cDim + "/file <path>  attach a file to your next message\n/accounts     list Hark accounts\n/use <n>      switch to account n (from /accounts)\n/handoff      ask the active account's Hark to connect and catch up on the project\n/new          start a new conversation\n/quit" + cReset)
+			fmt.Println(cDim + "/file <path>  attach a file to your next message\n/accounts     list Hark accounts\n/use <n>      switch to account n (from /accounts)\n/handoff      ask the active account's Hark to connect and catch up on the project\n/new          start a new conversation\n/history      list conversations, /resume <n> continues one\n/quit" + cReset)
 			continue
 		case line == "/quit" || line == "/exit":
 			return
@@ -212,6 +216,40 @@ func chatCLI(cfg *Config) {
 			}
 			files = append(files, attachmentIn{Name: filepath.Base(p), Path: p})
 			fmt.Printf("%s— attached %s (sent with your next message)%s\n", cDim, filepath.Base(p), cReset)
+			continue
+		case line == "/history" || strings.HasPrefix(line, "/resume "):
+			r, err := call("GET", "/bridge/conversations", nil)
+			if err != nil {
+				fmt.Println(cRed + "— " + err.Error() + cReset)
+				continue
+			}
+			list, _ := r["conversations"].([]any)
+			if strings.HasPrefix(line, "/resume ") {
+				var n int
+				fmt.Sscan(strings.TrimPrefix(line, "/resume "), &n)
+				if n < 1 || n > len(list) {
+					fmt.Println(cRed + "— pick a number from /history" + cReset)
+					continue
+				}
+				name, _ := list[n-1].(map[string]any)["name"].(string)
+				if _, err := call("POST", "/bridge/resume", map[string]any{"name": name}); err != nil {
+					fmt.Println(cRed + "— " + err.Error() + cReset)
+					continue
+				}
+				fmt.Println(cDim + "— resumed. Earlier messages follow." + cReset)
+				continue
+			}
+			for i, x := range list {
+				c, _ := x.(map[string]any)
+				link := ""
+				if l, ok := c["link"].(map[string]any); ok && l["title"] != nil && l["title"] != "" {
+					link = fmt.Sprintf(" ↔ %v", l["title"])
+				}
+				fmt.Printf("%2d. %v%s · %v msgs%s\n", i+1, c["preview"], cDim, c["messages"], link+cReset)
+			}
+			if len(list) == 0 {
+				fmt.Println(cDim + "— no other conversations yet" + cReset)
+			}
 			continue
 		case line == "/new":
 			if _, err := call("POST", "/bridge/new", map[string]any{}); err != nil {

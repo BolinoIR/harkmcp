@@ -123,6 +123,8 @@ export class Bridge implements vscode.Disposable {
 
   reply(text: string, files?: OutgoingFile[], ide?: unknown) { return this.call('/bridge/reply', { text, files: files || [], ide: ide ?? null }, 120_000); }
   newConversation() { return this.call('/bridge/new', {}); }
+  /** Makes an earlier conversation the live one again; the current one goes into the history. */
+  resume(name: string) { return this.call('/bridge/resume', { name }); }
   async history(): Promise<{ name: string; started: string; preview: string; messages: number }[]> {
     return (await this.call<{ conversations: any[] }>('/bridge/conversations')).conversations;
   }

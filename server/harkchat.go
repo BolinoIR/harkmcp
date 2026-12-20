@@ -492,8 +492,41 @@ func (h *HarkLink) forward(ctx context.Context) {
 		h.app.writeStatus()
 		return
 	}
+	// The local conversation remembers the Hark chat it talks to.
+	if l := h.app.bridge.Link(); l.Conversation == "" || l.Account != acc.ID {
+		h.app.bridge.SetLink(h.linkFor(acc, cid))
+	}
 	h.app.writeStatus()
 	h.watch(acc, cid, msg)
+}
+
+func (h *HarkLink) linkFor(acc *HarkAccount, cid string) ConvLink {
+	title := acc.ConversationTitle
+	if title == "" {
+		title = "Main chat"
+	}
+	label := acc.Email
+	if label == "" {
+		label = firstNonEmpty(acc.Label, acc.Name, acc.ID)
+	}
+	return ConvLink{Account: acc.ID, AccountLabel: label, Conversation: cid, Title: title}
+}
+
+// FollowLink points the Hark link at the chat a resumed local conversation was tied to.
+func (h *HarkLink) FollowLink(l ConvLink) bool {
+	if l.Account == "" {
+		return false
+	}
+	acc := h.account(l.Account)
+	if acc == nil {
+		return false
+	}
+	c := h.app.cfg
+	c.HarkActive = acc.ID
+	acc.Conversation, acc.ConversationTitle = l.Conversation, l.Title
+	_ = c.save()
+	h.app.writeStatus()
+	return true
 }
 
 // ---------------------------------------------------------------- watching Hark work

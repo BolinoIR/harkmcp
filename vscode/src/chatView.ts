@@ -156,12 +156,14 @@ export class ChatView implements vscode.WebviewViewProvider {
           }
           case 'history': this.post({ type: 'history', items: await this.bridge.history() }); break;
           case 'open': {
-            this.viewing = m.name;
-            if (m.name === 'current') { this.post({ type: 'all', events: this.sorted() }); break; }
-            const evs = await this.bridge.conversation(m.name);
-            const first = evs.find(e => e.role === 'hark' || e.role === 'user');
-            this.post({ type: 'all', events: evs, readonly: true,
-              title: `${new Date(evs[0]?.t || Date.now()).toLocaleString()} · ${first?.text.slice(0, 60) ?? ''}` });
+            // Every conversation stays writable: opening an earlier one resumes it as the live one.
+            this.viewing = 'current';
+            if (m.name !== 'current') {
+              const r: any = await this.bridge.resume(m.name);
+              void this.accounts.load();
+              this.post({ type: 'toast', text: r?.followed && r.link?.title ? `Resumed · linked to ${r.link.title}` : 'Resumed · previous conversation saved to history' });
+            }
+            else { this.post({ type: 'all', events: this.sorted(), readonly: false }); }
             break;
           }
           case 'command': await this.command(m.command); break;
@@ -213,8 +215,9 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
 <link rel="stylesheet" href="${css}"></head><body>
 <div class="top">
   <span id="status" class="status off"><span class="dot"></span><span>Starting…</span></span>
+  <button id="convlink" class="convlink" data-act="pick-chat" style="display:none"></button>
   <span class="spacer"></span>
-  <button class="icon-btn" id="hist-btn" data-act="history" title="Earlier conversations">${ICONS.history}</button>
+  <button class="icon-btn" id="hist-btn" data-act="history" title="Conversations (open one to continue it)">${ICONS.history}</button>
   <button class="icon-btn" data-act="new" title="New conversation">${ICONS.plus}</button>
   <button class="icon-btn" id="more-btn" data-act="menu" title="More">${ICONS.more}</button>
 </div>
