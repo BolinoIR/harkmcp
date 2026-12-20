@@ -253,11 +253,11 @@
       if (cl && cl.conversation) {
         clEl.style.display = 'inline-flex';
         clEl.innerHTML = `${I.link}<span class="nm">${esc(cl.title || 'Hark chat')}</span>${cl.account_label ? acctTag({ account: cl.account_label }) : ''}`;
-        clEl.title = `This conversation is linked to the Hark chat “${cl.title || ''}”${cl.account_label ? ' on ' + cl.account_label : ''}. Click to link it to another chat.`;
+        clEl.title = `On ${cl.account_label || 'this account'}, this conversation is linked to the Hark chat “${cl.title || ''}”.` + (status.conv_links > 1 ? `\nIt's also linked to chats on ${status.conv_links - 1} other account${status.conv_links > 2 ? 's' : ''}; switching accounts picks those up.` : '') + '\nClick to link it to another chat on this account.';
       } else if (status && status.hark_link && status.hark_link.enabled) {
         clEl.style.display = 'inline-flex';
-        clEl.innerHTML = `${I.link}<span class="nm">Not linked yet</span>`;
-        clEl.title = 'Links to your Hark chat when you send the first message. Click to choose a chat now.';
+        clEl.innerHTML = `${I.link}<span class="nm">Not linked on this account</span>`;
+        clEl.title = 'This conversation links to this account\'s Hark chat when you send your first message from it. Click to choose a chat now.';
       } else { clEl.style.display = 'none'; }
     }
     waitingEl.classList.toggle('on', waiting && !readonly);
@@ -422,7 +422,7 @@
       case 'history':
         histMenu.innerHTML = '<button data-act="back"><b>Current conversation</b></button><hr>' + (m.items.length ? m.items.map(i =>
           `<button class="hist" data-act="open-conv" data-name="${esc(i.name)}"><span>${esc(i.preview || '(no messages)')}</span>
-           <small>${esc(new Date(i.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))} · ${i.messages} messages${i.link && i.link.conversation ? ' · ↔ ' + esc(i.link.title || 'Hark chat') + (i.link.account_label ? ' (' + esc(i.link.account_label.split('@')[0]) + ')' : '') : ''}</small></button>`).join('')
+           <small>${esc(new Date(i.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))} · ${i.messages} messages${(i.links || []).filter(l => l.conversation).map(l => ' · ↔ ' + esc(l.title || 'Hark chat') + (l.account_label ? ' (' + esc(l.account_label.split('@')[0]) + ')' : '')).join('')}</small></button>`).join('')
           : '<div class="empty-hist">No other conversations yet. “New conversation” keeps this one here. Open any of them to continue it.</div>');
         break;
       case 'focus': input.focus(); break;

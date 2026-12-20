@@ -49,13 +49,14 @@ type Status struct {
 	ReadOnly    bool           `json:"read_only"`
 	HarkLink    map[string]any `json:"hark_link,omitempty"`
 	ConvLink    ConvLink       `json:"conv_link"`
+	ConvLinks   int            `json:"conv_links"`
 }
 
 func (a *App) status() Status {
 	_, state, e := a.tunnel.Snapshot()
 	exe, _ := os.Executable()
 	return Status{Version: version, PID: os.Getpid(), Port: a.cfg.Port, URL: a.publicURL(), Tunnel: state,
-		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly, HarkLink: a.hark.Snapshot(), ConvLink: a.bridge.Link()}
+		TunnelError: e, Started: a.started.Format(time.RFC3339), Executable: exe, ReadOnly: a.cfg.ReadOnly, HarkLink: a.hark.Snapshot(), ConvLink: a.hark.ActiveLink(), ConvLinks: len(a.bridge.Meta().Links)}
 }
 
 func (a *App) writeStatus() {
@@ -181,8 +182,8 @@ func (a *App) routes() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
-		l := b.Link()
-		writeJSON(w, 200, map[string]any{"ok": true, "archived": archived, "link": l, "followed": a.hark.FollowLink(l)})
+		m := b.Meta()
+		writeJSON(w, 200, map[string]any{"ok": true, "archived": archived, "links": m.List(), "followed": a.hark.FollowLinks(m), "link": a.hark.ActiveLink()})
 	}))
 	mux.HandleFunc("POST /bridge/reply", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 400<<20)

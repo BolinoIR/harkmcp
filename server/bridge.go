@@ -71,23 +71,55 @@ type ConvLink struct {
 
 func metaPath(conv string) string { return strings.TrimSuffix(conv, ".jsonl") + ".meta.json" }
 
-func readLink(conv string) ConvLink {
-	var l ConvLink
-	if b, err := os.ReadFile(metaPath(conv)); err == nil {
-		_ = json.Unmarshal(b, &l)
-	}
-	return l
+// ConvMeta is a local conversation's sidecar: the Hark chat it uses on each account.
+// One conversation can span several accounts (multi-session), each with its own chat.
+type ConvMeta struct {
+	Links map[string]ConvLink `json:"links,omitempty"` // account id -> chat
 }
 
-// Link is the Hark chat the live conversation is tied to (empty when none yet).
-func (b *Bridge) Link() ConvLink { return readLink(currentPath()) }
+func readMeta(conv string) ConvMeta {
+	var m ConvMeta
+	data, err := os.ReadFile(metaPath(conv))
+	if err != nil {
+		return m
+	}
+	_ = json.Unmarshal(data, &m)
+	if len(m.Links) == 0 { // 0.9.0 drafts wrote one link at the top level
+		var l ConvLink
+		if json.Unmarshal(data, &l) == nil && l.Account != "" {
+			m.Links = map[string]ConvLink{l.Account: l}
+		}
+	}
+	return m
+}
 
-// SetLink ties the live conversation to a Hark chat.
+// Links lists a conversation's Hark chats, one per account, sorted by account label.
+func (m ConvMeta) List() []ConvLink {
+	out := make([]ConvLink, 0, len(m.Links))
+	for _, l := range m.Links {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AccountLabel < out[j].AccountLabel })
+	return out
+}
+
+// Meta is the live conversation's links.
+func (b *Bridge) Meta() ConvMeta { return readMeta(currentPath()) }
+
+// SetLink ties the live conversation to a Hark chat on one account, leaving other accounts' links alone.
 func (b *Bridge) SetLink(l ConvLink) {
-	if l == b.Link() {
+	if l.Account == "" {
 		return
 	}
-	data, _ := json.MarshalIndent(l, "", "  ")
+	m := b.Meta()
+	if m.Links[l.Account] == l {
+		return
+	}
+	if m.Links == nil {
+		m.Links = map[string]ConvLink{}
+	}
+	m.Links[l.Account] = l
+	data, _ := json.MarshalIndent(m, "", "  ")
 	_ = os.WriteFile(metaPath(currentPath()), data, 0o600)
 	b.mu.Lock()
 	b.notify()
@@ -318,11 +350,11 @@ func (b *Bridge) NewConversation() string {
 }
 
 type ConvInfo struct {
-	Name     string   `json:"name"`
-	Started  string   `json:"started"`
-	Preview  string   `json:"preview"`
-	Messages int      `json:"messages"`
-	Link     ConvLink `json:"link"`
+	Name     string     `json:"name"`
+	Started  string     `json:"started"`
+	Preview  string     `json:"preview"`
+	Messages int        `json:"messages"`
+	Links    []ConvLink `json:"links"`
 }
 
 func (b *Bridge) ListConversations() []ConvInfo {
@@ -337,7 +369,7 @@ func (b *Bridge) ListConversations() []ConvInfo {
 		if strings.HasSuffix(p, ".meta.json") || filepath.Base(p) == "resume.tmp.jsonl" {
 			continue
 		}
-		ci := ConvInfo{Name: filepath.Base(p), Link: readLink(p)}
+		ci := ConvInfo{Name: filepath.Base(p), Links: readMeta(p).List()}
 		for _, e := range evs {
 			if ci.Started == "" {
 				ci.Started = e.T

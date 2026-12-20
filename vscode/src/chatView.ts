@@ -161,7 +161,7 @@ export class ChatView implements vscode.WebviewViewProvider {
             if (m.name !== 'current') {
               const r: any = await this.bridge.resume(m.name);
               void this.accounts.load();
-              this.post({ type: 'toast', text: r?.followed && r.link?.title ? `Resumed · linked to ${r.link.title}` : 'Resumed · previous conversation saved to history' });
+              this.post({ type: 'toast', text: r?.link?.title ? `Resumed · continues in ${r.link.title}` : 'Resumed · previous conversation saved to history' });
             }
             else { this.post({ type: 'all', events: this.sorted(), readonly: false }); }
             break;

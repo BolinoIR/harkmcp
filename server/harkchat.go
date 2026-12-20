@@ -493,9 +493,7 @@ func (h *HarkLink) forward(ctx context.Context) {
 		return
 	}
 	// The local conversation remembers the Hark chat it talks to.
-	if l := h.app.bridge.Link(); l.Conversation == "" || l.Account != acc.ID {
-		h.app.bridge.SetLink(h.linkFor(acc, cid))
-	}
+	h.app.bridge.SetLink(h.linkFor(acc, cid))
 	h.app.writeStatus()
 	h.watch(acc, cid, msg)
 }
@@ -512,21 +510,30 @@ func (h *HarkLink) linkFor(acc *HarkAccount, cid string) ConvLink {
 	return ConvLink{Account: acc.ID, AccountLabel: label, Conversation: cid, Title: title}
 }
 
-// FollowLink points the Hark link at the chat a resumed local conversation was tied to.
-func (h *HarkLink) FollowLink(l ConvLink) bool {
-	if l.Account == "" {
-		return false
+// FollowLinks points each account at the Hark chat a resumed local conversation used on it.
+// It never changes which account is active: switching accounts stays the user's choice.
+func (h *HarkLink) FollowLinks(m ConvMeta) int {
+	n := 0
+	for id, l := range m.Links {
+		if acc := h.account(id); acc != nil && l.Conversation != "" {
+			acc.Conversation, acc.ConversationTitle = l.Conversation, l.Title
+			n++
+		}
 	}
-	acc := h.account(l.Account)
+	if n > 0 {
+		_ = h.app.cfg.save()
+		h.app.writeStatus()
+	}
+	return n
+}
+
+// ActiveLink is the live conversation's chat on the active account (empty when not linked yet).
+func (h *HarkLink) ActiveLink() ConvLink {
+	acc := h.active()
 	if acc == nil {
-		return false
+		return ConvLink{}
 	}
-	c := h.app.cfg
-	c.HarkActive = acc.ID
-	acc.Conversation, acc.ConversationTitle = l.Conversation, l.Title
-	_ = c.save()
-	h.app.writeStatus()
-	return true
+	return h.app.bridge.Meta().Links[acc.ID]
 }
 
 // ---------------------------------------------------------------- watching Hark work

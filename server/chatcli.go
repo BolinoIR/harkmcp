@@ -242,8 +242,12 @@ func chatCLI(cfg *Config) {
 			for i, x := range list {
 				c, _ := x.(map[string]any)
 				link := ""
-				if l, ok := c["link"].(map[string]any); ok && l["title"] != nil && l["title"] != "" {
-					link = fmt.Sprintf(" ↔ %v", l["title"])
+				if ls, ok := c["links"].([]any); ok {
+					for _, x := range ls {
+						if l, ok := x.(map[string]any); ok && l["title"] != nil && l["title"] != "" {
+							link += fmt.Sprintf(" ↔ %v (%v)", l["title"], l["account_label"])
+						}
+					}
 				}
 				fmt.Printf("%2d. %v%s · %v msgs%s\n", i+1, c["preview"], cDim, c["messages"], link+cReset)
 			}
