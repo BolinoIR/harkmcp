@@ -7,6 +7,7 @@
   const lightbox = $('#lightbox'), toastEl = $('#toast'), roBar = $('#readonly');
 
   const I = {
+    folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.75 4.25a1 1 0 0 1 1-1h3.3l1.5 1.5h5.7a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/></svg>',
     hark: '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2" width="2.2" height="12" rx="1.1"/><rect x="10.8" y="2" width="2.2" height="12" rx="1.1"/><rect x="3" y="7" width="10" height="2.2" rx="1.1"/></svg>',
     check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
     checks: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5l3 3 6-7M7.5 11.5l.5.3 6-7.3"/></svg>',
@@ -257,19 +258,21 @@
   }
   const fmtSize = n => n == null ? '' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
   const isImg = n => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(n || '');
-  let ideOn = true, ide = null;
+  const saved = vscode.getState() || {};
+  let ideOn = saved.wsctx === true, ide = null;
   const ctxEl = $('#ctx');
   function renderIde() {
     if (!ctxEl) return;
-    if (!ide || !ide.enabled || (!ide.file && !ide.errors)) { ctxEl.style.display = 'none'; return; }
-    const bits = [];
-    if (ide.file) bits.push(`<span class="nm">${esc(ide.file)}${ide.line ? ':' + ide.line : ''}</span>`);
-    if (ide.selected) bits.push(`<small>${ide.selected} line${ide.selected > 1 ? 's' : ''} selected</small>`);
-    if (ide.errors) bits.push(`<small class="err">${ide.errors} error${ide.errors > 1 ? 's' : ''}</small>`);
-    if (ide.branch) bits.push(`<small>⎇ ${esc(ide.branch)}</small>`);
-    ctxEl.className = 'ctx' + (ideOn ? '' : ' off');
-    ctxEl.innerHTML = `<button data-act="ide-toggle" title="${ideOn ? 'Hark gets this context with your message. Click to leave it out.' : 'Context left out. Click to include it.'}">${I.code || '‹›'}${bits.join('<span class="dotsep">·</span>')}<span class="state">${ideOn ? 'context on' : 'context off'}</span></button>`;
-    ctxEl.style.display = 'flex';
+    const avail = !!(ide && ide.enabled && ide.workspace);
+    if (!avail) { ctxEl.className = 'wsctx'; ctxEl.innerHTML = ''; return; }
+    ctxEl.className = 'wsctx avail' + (ideOn ? ' on' : '');
+    ctxEl.title = ideOn
+      ? `Hark gets an overview of the ${ide.workspace} workspace with each message (folders, git branch and changes, open files, problems). Click to turn off.`
+      : `Click to send Hark an overview of the ${ide.workspace} workspace with your messages.`;
+    const extra = [];
+    if (ide.branch) extra.push(`⎇ ${esc(ide.branch)}`);
+    if (ide.errors) extra.push(`<span class="err">${ide.errors} err</span>`);
+    ctxEl.innerHTML = `${I.folder}<span class="nm">${esc(ide.workspace)}</span>${ideOn && extra.length ? '<small>' + extra.join(' · ') + '</small>' : ''}<span class="sw"></span>`;
   }
   function renderChips() {
     chipsEl.innerHTML = pending.map((f, i) => `<span class="chip" title="${esc(f.path || f.name)}">${f.preview ? `<img src="${f.preview}" alt="">` : I.file}
@@ -347,7 +350,7 @@
       }
       case 'attach': vscode.postMessage({ type: 'pick-files' }); break;
       case 'unattach': pending.splice(+t.dataset.i, 1); renderChips(); break;
-      case 'ide-toggle': ideOn = !ideOn; renderIde(); break;
+      case 'ide-toggle': ideOn = !ideOn; vscode.setState({ ...(vscode.getState() || {}), wsctx: ideOn }); renderIde(); break;
       case 'open-file': vscode.postMessage({ type: 'open-file', media: t.dataset.media, mime: t.dataset.mime }); break;
       case 'zoom-att': lightbox.querySelector('img').src = t.src; lightbox.classList.add('open'); break;
       case 'toggle-live': {

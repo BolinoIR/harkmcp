@@ -260,34 +260,41 @@ async function showDiff(file: string, newContent: string, title?: string) {
   return { accepted: false };
 }
 
-/** A compact snapshot of where the user is in VS Code, sent along with their messages to Hark. */
+/** An overview of the open workspace (never one file), sent with messages when the user turns workspace context on. */
 export function ideContext() {
-  const ed = vscode.window.activeTextEditor;
-  const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs)
-    .map(t => (t.input as any)?.uri?.fsPath).filter(Boolean).slice(0, 30);
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (!folders.length) { return undefined; }
+  const rel = (p: string) => vscode.workspace.asRelativePath(p, folders.length > 1);
+  const tabs = [...new Set(vscode.window.tabGroups.all.flatMap(g => g.tabs)
+    .map(t => (t.input as any)?.uri).filter((u: any) => u?.scheme === 'file' && vscode.workspace.getWorkspaceFolder(u))
+    .map((u: any) => rel(u.fsPath)))].slice(0, 20);
   let errors = 0, warnings = 0;
   const problems: string[] = [];
   for (const [uri, ds] of vscode.languages.getDiagnostics()) {
+    if (!vscode.workspace.getWorkspaceFolder(uri)) { continue; }
     for (const d of ds) {
       if (d.severity === vscode.DiagnosticSeverity.Error) {
         errors++;
-        if (problems.length < 5) { problems.push(`${vscode.workspace.asRelativePath(uri)}:${d.range.start.line + 1} ${d.message.split('\n')[0]}`); }
+        if (problems.length < 5) { problems.push(`${rel(uri.fsPath)}:${d.range.start.line + 1} ${d.message.split('\n')[0]}`); }
       } else if (d.severity === vscode.DiagnosticSeverity.Warning) { warnings++; }
     }
   }
   let branch = '';
+  const changes: string[] = [];
   try {
     const git = vscode.extensions.getExtension('vscode.git')?.exports?.getAPI?.(1);
-    const repo = git?.repositories?.find((r: any) => ed && ed.document.uri.fsPath.startsWith(r.rootUri.fsPath)) ?? git?.repositories?.[0];
-    branch = repo?.state?.HEAD?.name ?? '';
+    for (const repo of git?.repositories ?? []) {
+      if (!branch) { branch = repo.state?.HEAD?.name ?? ''; }
+      for (const c of [...(repo.state?.indexChanges ?? []), ...(repo.state?.workingTreeChanges ?? [])]) {
+        const r = rel(c.uri.fsPath);
+        if (!changes.includes(r)) { changes.push(r); }
+      }
+    }
   } catch { /* git extension not ready */ }
   return {
-    workspace_folders: vscode.workspace.workspaceFolders?.map(f => f.uri.fsPath) ?? [],
-    active_file: ed?.document.uri.scheme === 'file' ? ed.document.uri.fsPath : '',
-    language: ed?.document.languageId ?? '',
-    line: ed ? ed.selection.active.line + 1 : 0,
-    selection: ed && !ed.selection.isEmpty ? ed.document.getText(ed.selection).slice(0, 4000) : '',
-    unsaved_changes: ed?.document.isDirty ?? false,
-    open_tabs: tabs, errors, warnings, problems, git_branch: branch,
+    name: vscode.workspace.name ?? folders[0].name,
+    workspace_folders: folders.map(f => f.uri.fsPath),
+    git_branch: branch, changed_files: changes.slice(0, 15), changed_count: changes.length,
+    open_tabs: tabs, errors, warnings, problems,
   };
 }

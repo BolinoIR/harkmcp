@@ -88,3 +88,5 @@ func startBackground(args []string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd.Start()
 }
+
+func enableVT() {}

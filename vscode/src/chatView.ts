@@ -32,8 +32,7 @@ export class ChatView implements vscode.WebviewViewProvider {
   constructor(private readonly ctx: vscode.ExtensionContext, private readonly bridge: Bridge, private readonly accounts: HarkAccounts) {
     accounts.onChange(snap => this.post({ type: 'accounts', ...snap }));
     ctx.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor(() => this.pushIde()),
-      vscode.window.onDidChangeTextEditorSelection(() => this.pushIde()),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => this.pushIde()),
       vscode.languages.onDidChangeDiagnostics(() => this.pushIde()),
       vscode.workspace.onDidChangeConfiguration(e => e.affectsConfiguration('harkmcp.sendIdeContext') && this.pushIde()));
     bridge.onChange(({ events, reset }) => {
@@ -66,8 +65,7 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.ideTimer = setTimeout(() => {
       const on = vscode.workspace.getConfiguration('harkmcp').get<boolean>('sendIdeContext', true);
       const c = ideContext();
-      this.post({ type: 'ide', enabled: on, file: c.active_file ? path.basename(c.active_file) : '', full: c.active_file,
-        line: c.line, selected: c.selection ? c.selection.split('\n').length : 0, errors: c.errors, warnings: c.warnings, branch: c.git_branch });
+      this.post({ type: 'ide', enabled: on && !!c, workspace: c?.name ?? '', errors: c?.errors ?? 0, branch: c?.git_branch ?? '' });
     }, 250);
   }
 
@@ -119,7 +117,7 @@ export class ChatView implements vscode.WebviewViewProvider {
             void this.accounts.load();
             break;
           case 'send': {
-            const ide = m.ide !== false && vscode.workspace.getConfiguration('harkmcp').get<boolean>('sendIdeContext', true) ? ideContext() : undefined;
+            const ide = (m.ide === true && vscode.workspace.getConfiguration('harkmcp').get<boolean>('sendIdeContext', true) ? ideContext() : undefined) ?? undefined;
             try { await this.bridge.reply(m.text || '', m.files || [], ide); this.post({ type: 'sent' }); }
             catch (e: any) { this.post({ type: 'send-failed', text: m.text, files: m.files }); throw e; }
             break;
@@ -201,7 +199,7 @@ function escapeHtml(s: string) {
 export function shellHtml(cspSource: string, nonce: string, css: string, js: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; font-src ${cspSource}; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
 <link rel="stylesheet" href="${css}"></head><body>
 <div class="top">
   <span id="status" class="status off"><span class="dot"></span><span>Starting…</span></span>
@@ -234,9 +232,9 @@ export function shellHtml(cspSource: string, nonce: string, css: string, js: str
 <main id="log"></main>
 <div class="composer">
   <div class="waiting" id="waiting"><span class="dot"></span>Hark is waiting for your reply</div>
+  <div class="tools"><button class="wsctx" id="ctx" data-act="ide-toggle"></button></div>
   <div class="chips" id="chips"></div>
-  <div class="ctx" id="ctx"></div>
-  <div class="box" id="box">
+    <div class="box" id="box">
     <button class="attach" id="attach" data-act="attach" title="Attach files (or paste / drop them)">${ICONS.clip}</button>
     <textarea id="input" rows="1" placeholder="Reply to Hark…"></textarea>
     <button class="send" id="send" title="Send (Enter)">${ICONS.send}</button>

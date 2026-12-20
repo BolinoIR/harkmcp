@@ -17,7 +17,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -116,35 +115,41 @@ func firstNonEmpty(s ...string) string {
 
 // ---------------------------------------------------------------- IDE context
 
-// IDEContext is what the extension sends with each message: where the user is in VS Code.
+// IDEContext is the workspace overview the extension sends when the user turns workspace context on.
 type IDEContext struct {
-	Workspace []string `json:"workspace_folders,omitempty"`
-	File      string   `json:"active_file,omitempty"`
-	Language  string   `json:"language,omitempty"`
-	Line      int      `json:"line,omitempty"`
-	Selection string   `json:"selection,omitempty"`
-	Dirty     bool     `json:"unsaved_changes,omitempty"`
-	Tabs      []string `json:"open_tabs,omitempty"`
-	Errors    int      `json:"errors,omitempty"`
-	Warnings  int      `json:"warnings,omitempty"`
-	Problems  []string `json:"problems,omitempty"`
-	Branch    string   `json:"git_branch,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Workspace    []string `json:"workspace_folders,omitempty"`
+	Branch       string   `json:"git_branch,omitempty"`
+	Changed      []string `json:"changed_files,omitempty"`
+	ChangedCount int      `json:"changed_count,omitempty"`
+	Tabs         []string `json:"open_tabs,omitempty"`
+	Errors       int      `json:"errors,omitempty"`
+	Warnings     int      `json:"warnings,omitempty"`
+	Problems     []string `json:"problems,omitempty"`
 }
 
+// SetIDE stores the context for the next message; null (context off) clears it.
 func (h *HarkLink) SetIDE(raw json.RawMessage) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return
-	}
-	var c IDEContext
-	if json.Unmarshal(raw, &c) != nil {
-		return
+	var c *IDEContext
+	if len(raw) > 0 && string(raw) != "null" {
+		c = &IDEContext{}
+		if json.Unmarshal(raw, c) != nil || len(c.Workspace) == 0 {
+			c = nil
+		}
 	}
 	h.mu.Lock()
-	h.ide = &c
+	h.ide = c
 	h.mu.Unlock()
 }
 
-// ideLine renders the IDE context compactly (a few hundred characters at most, plus any selection).
+func listShort(xs []string, max int) string {
+	if len(xs) > max {
+		return strings.Join(xs[:max], ", ") + fmt.Sprintf(" +%d", len(xs)-max)
+	}
+	return strings.Join(xs, ", ")
+}
+
+// ideLine renders the workspace overview compactly (a few hundred characters).
 func (h *HarkLink) ideLine() string {
 	if h.app.cfg.HarkNoIDEContext {
 		return ""
@@ -152,43 +157,25 @@ func (h *HarkLink) ideLine() string {
 	h.mu.Lock()
 	c := h.ide
 	h.mu.Unlock()
-	if c == nil || (c.File == "" && len(c.Workspace) == 0) {
+	if c == nil {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("[IDE]")
-	if len(c.Workspace) > 0 {
-		b.WriteString(" workspace: " + strings.Join(c.Workspace, ", "))
+	b.WriteString("[Workspace] ")
+	if c.Name != "" {
+		b.WriteString(c.Name + ": ")
 	}
+	b.WriteString(strings.Join(c.Workspace, ", "))
 	if c.Branch != "" {
-		b.WriteString(" (git " + c.Branch + ")")
-	}
-	if c.File != "" {
-		b.WriteString(" · file: " + c.File)
-		if c.Line > 0 {
-			fmt.Fprintf(&b, ":%d", c.Line)
-		}
-		if c.Dirty {
-			b.WriteString(" (unsaved)")
+		b.WriteString(" · git " + c.Branch)
+		if c.ChangedCount > 0 {
+			fmt.Fprintf(&b, ", %d changed: %s", c.ChangedCount, listShort(c.Changed, 8))
+		} else {
+			b.WriteString(", clean")
 		}
 	}
 	if len(c.Tabs) > 0 {
-		names := make([]string, 0, len(c.Tabs))
-		seen := map[string]bool{}
-		for _, t := range c.Tabs {
-			n := filepath.Base(t)
-			if !seen[n] && t != c.File {
-				seen[n] = true
-				names = append(names, n)
-			}
-		}
-		sort.Strings(names)
-		if len(names) > 8 {
-			names = append(names[:8], fmt.Sprintf("+%d", len(names)-8))
-		}
-		if len(names) > 0 {
-			b.WriteString(" · tabs: " + strings.Join(names, ", "))
-		}
+		b.WriteString(" · open: " + listShort(c.Tabs, 8))
 	}
 	if c.Errors+c.Warnings > 0 {
 		fmt.Fprintf(&b, " · problems: %d errors, %d warnings", c.Errors, c.Warnings)
@@ -198,9 +185,6 @@ func (h *HarkLink) ideLine() string {
 			}
 			b.WriteString("\n  - " + clip(p, 200))
 		}
-	}
-	if s := strings.TrimSpace(c.Selection); s != "" {
-		b.WriteString("\nSelected text:\n```\n" + clip(s, 4000) + "\n```")
 	}
 	return b.String()
 }

@@ -64,23 +64,18 @@ Anyone with the URL **and** the token can control the PC. Treat the token like a
 
 ## Without VS Code
 
-`harkmcp-windows-x64.zip` has `harkmcp.exe` and `cloudflared.exe`:
+### Without VS Code (any terminal)
 
-```
-harkmcp                     start the server + tunnel, print the URL and token
-harkmcp status | connect    state, or the URL and token to give Hark
-harkmcp stop
-harkmcp autostart on|off    start with Windows
-harkmcp rotate-token
-harkmcp run --help          --no-tunnel, --public-url, --read-only, --root DIR, --no-input, ...
-```
+Windows (PowerShell): `irm https://github.com/BolinoIR/harkmcp/releases/latest/download/install.ps1 | iex`
+Or download `harkmcp-cli-<os>-<arch>.zip` / `.tar.gz` from the release, unpack, and run `harkmcp chat`.
+Android: Termux, `curl -fsSL https://github.com/BolinoIR/harkmcp/releases/latest/download/termux-install.sh | bash`.
 
 ## Build
 
 Needs Go 1.24+ and Node 20+, on any OS (Go cross-compiles the Windows exe):
 
 ```
-bash packaging/build.sh       # dist/harkmcp.exe, dist/harkmcp-win32-x64.vsix, dist/harkmcp-windows-x64.zip
+bash packaging/build.sh       # VS Code .vsix per platform, CLI zips/tarballs, install.ps1, Termux build
 cd server && go build -o /tmp/harkmcp . && cd .. && HARKMCP_BIN=/tmp/harkmcp python tests/smoke_test.py
 ```
 

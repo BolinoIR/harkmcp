@@ -60,8 +60,22 @@ func chatCLI(cfg *Config) {
 		}
 		return out, nil
 	}
+	enableVT()
 	if _, err := call("GET", "/bridge/status", nil); err != nil {
-		fatal("harkmcp isn't running here. Start it with: harkmcp run   (%v)", err)
+		fmt.Println(cDim + "Starting the harkmcp server in the background…" + cReset)
+		if err := startBackground([]string{"run", "--background"}); err != nil {
+			fatal("couldn't start harkmcp: %v", err)
+		}
+		ok := false
+		for i := 0; i < 40 && !ok; i++ {
+			time.Sleep(500 * time.Millisecond)
+			_, err := call("GET", "/bridge/status", nil)
+			ok = err == nil
+		}
+		if !ok {
+			fatal("harkmcp didn't start. See %s", logPath())
+		}
+		fmt.Println(cDim + "Started. Run `harkmcp connect` for the URL and token to give Hark." + cReset)
 	}
 	fmt.Println(cBold + "Hark chat" + cReset + cDim + " · type to reply · /file <path> attaches · /help · Ctrl+C to quit" + cReset)
 
