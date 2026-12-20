@@ -203,7 +203,7 @@ func (a *App) routes() http.Handler {
 			files = append(files, att)
 		}
 		a.hark.SetIDE(body.IDE)
-		ev := b.Add(Event{Role: "user", Text: text, Files: files})
+		ev := b.Add(Event{Role: "user", Text: text, Files: files, Account: a.hark.AccountTag(false)})
 		a.hark.Kick()
 		writeJSON(w, 200, map[string]any{"ok": true, "event": ev})
 	}))

@@ -100,12 +100,19 @@ func chatCLI(cfg *Config) {
 			if e.Kind == "question" {
 				tag = cYel + " (asking you)" + cReset
 			}
+			if e.Account != "" {
+				tag = cDim + " [" + e.Account + "]" + cReset + tag
+			}
 			fmt.Printf("\n%s%sHark%s%s %s%s\n%s\n", cBold, cCyan, cReset, tag, cDim+t, cReset, e.Text)
 		case "user":
 			if !first || !history {
 				return
 			}
-			fmt.Printf("\n%sYou %s%s\n%s\n", cBold+cGreen, cDim+t, cReset, e.Text)
+			to := ""
+			if e.Account != "" {
+				to = "→ " + e.Account + " "
+			}
+			fmt.Printf("\n%sYou %s%s%s\n%s\n", cBold+cGreen, cDim+to, t, cReset, e.Text)
 			for _, f := range e.Files {
 				fmt.Printf("%s  📎 %s%s\n", cDim, f.Name, cReset)
 			}

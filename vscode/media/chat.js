@@ -104,6 +104,14 @@
     </div>`;
   }
 
+  const ACCT_COLORS = ['#7c83ff', '#34d399', '#f472b6', '#fbbf24', '#38bdf8', '#fb923c', '#a78bfa', '#2dd4bf'];
+  function acctColor(a) { let h = 0; for (const c of a) h = (h * 31 + c.charCodeAt(0)) >>> 0; return ACCT_COLORS[h % ACCT_COLORS.length]; }
+  function acctTag(e) {
+    if (!e.account) return '';
+    const short = e.account.includes('@') ? e.account.split('@')[0] : e.account;
+    return `<span class="acct-tag" style="--ac:${acctColor(e.account)}" title="Hark account: ${esc(e.account)}"><i>${esc(short.charAt(0).toUpperCase())}</i>${esc(short)}</span>`;
+  }
+
   function renderLive(e) {
     const running = e.status === 'running';
     const steps = (e.output || '').split('\n\nReply:\n');
@@ -114,7 +122,7 @@
     return `<div class="live ${running ? 'run' : 'done'} ${open ? 'open' : ''}" data-id="${e.id}">
       <div class="head" data-act="toggle-live"><span class="avatar">${I.hark}</span>
         <div class="line">${esc(e.text)}${running ? '<span class="dots"><i></i><i></i><i></i></span>' : ''}</div>
-        <div class="facts">${lines.length ? `<span>${lines.length} step${lines.length > 1 ? 's' : ''}</span>` : ''}${running ? '<span class="pill run">live</span>' : '<span class="pill ok">done</span>'}<time>${timeOf(e.t)}</time></div>
+        <div class="facts">${acctTag(e)}${lines.length ? `<span>${lines.length} step${lines.length > 1 ? 's' : ''}</span>` : ''}${running ? '<span class="pill run">live</span>' : '<span class="pill ok">done</span>'}<time>${timeOf(e.t)}</time></div>
       </div>
       <div class="lsteps">${lines.map((l, i) => `<div class="lstep ${running && i === lines.length - 1 ? 'cur' : ''}">${running && i === lines.length - 1 ? I.spin : I.check}<span>${esc(l.replace(/^• /, ''))}</span></div>`).join('')}
         ${reply ? `<div class="reply body">${md(reply)}</div>` : ''}${!lines.length && !reply ? `<div class="lstep none">${running ? 'Waiting for Hark to start…' : 'Nothing to show'}</div>` : ''}</div>
@@ -153,7 +161,7 @@
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     if (!evs.length) { log.innerHTML = readonly ? '<div class="welcome"><p>This conversation is empty.</p></div>' : welcome(); return; }
     const html = [];
-    let lastDay = '', acts = [], prevRole = '';
+    let lastDay = '', acts = [], prevRole = '', prevAcct = '';
     const flush = () => { if (acts.length) { html.push(renderActs(acts)); acts = []; } };
     for (const e of evs) {
       const day = dayOf(e.t);
@@ -163,9 +171,10 @@
       flush();
       if (e.role === 'hark') {
         const label = e.kind === 'question' ? '<span class="tag">asking you</span>' : '';
-        const showWho = prevRole !== 'hark';
+        const showWho = prevRole !== 'hark' || (e.account || '') !== prevAcct;
+        prevAcct = e.account || '';
         html.push(`<div class="msg hark ${esc(e.kind || '')}" data-id="${e.id}">${showWho || e.kind === 'question'
-          ? `<div class="who"><span class="avatar">${I.hark}</span><b>Hark</b>${label}<time>${timeOf(e.t)}</time></div>` : ''}<div class="body">${md(e.text)}</div></div>`);
+          ? `<div class="who"><span class="avatar">${I.hark}</span><b>Hark</b>${acctTag(e)}${label}<time>${timeOf(e.t)}</time></div>` : ''}<div class="body">${md(e.text)}</div></div>`);
       } else if (e.role === 'user') {
         const files = (e.files || []).map(f => {
           const img = /^image\//.test(f.mime || '') || isImg(f.name);
@@ -174,7 +183,7 @@
           return `<button class="att" data-act="open-file" data-media="${esc(f.media)}" data-mime="${esc(f.mime || '')}" title="${esc(f.from || f.name)}">${I.file}<span class="nm">${esc(f.name)}</span><small>${fmtSize(f.size)}</small></button>`;
         }).join('');
         html.push(`<div class="msg user" data-id="${e.id}">${files ? `<div class="atts">${files}</div>` : ''}${e.text ? `<div class="bubble body">${md(e.text)}</div>` : ''}
-          <div class="meta">${timeOf(e.t)}${e.read_by_hark ? `<span title="Hark read this">${I.checks}</span> Read` : ''}</div></div>`);
+          <div class="meta">${acctTag(e)}${timeOf(e.t)}${e.read_by_hark ? `<span title="Hark read this">${I.checks}</span> Read` : ''}</div></div>`);
       } else if (e.role === 'command') {
         html.push(renderCommand(e));
       } else if (e.role === 'image') {

@@ -81,6 +81,7 @@ type HarkLink struct {
 	info         map[string]*AccountInfo // by account id
 	guarded      map[string]string       // account id -> meter|reset already warned about
 	ide          *IDEContext
+	lastTag      string
 	formsSeen    map[string]bool
 	watchCancel  context.CancelFunc
 }
@@ -99,6 +100,32 @@ func newHarkLink(a *App) *HarkLink {
 }
 
 // ---------------------------------------------------------------- accounts
+
+// tagFor names an account for the chat's account tags; empty unless several accounts are linked.
+func (h *HarkLink) tagFor(acc *HarkAccount) string {
+	if acc == nil || len(h.app.cfg.HarkAccounts) < 2 {
+		return ""
+	}
+	for _, v := range []string{acc.Email, acc.Label, acc.Name, acc.ID} {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// AccountTag is the account the next message goes to (or the one Hark last heard from).
+func (h *HarkLink) AccountTag(last bool) string {
+	if last {
+		h.mu.Lock()
+		t := h.lastTag
+		h.mu.Unlock()
+		if t != "" {
+			return t
+		}
+	}
+	return h.tagFor(h.active())
+}
 
 func (h *HarkLink) active() *HarkAccount {
 	c := h.app.cfg
@@ -645,7 +672,11 @@ func (h *HarkLink) watch(acc *HarkAccount, cid, sent string) {
 	if title == "" {
 		title = "Main chat"
 	}
-	card := b.Add(Event{Role: "activity", Tool: "hark_live", Status: "running", Kind: "thinking",
+	tag := h.tagFor(acc)
+	h.mu.Lock()
+	h.lastTag = tag
+	h.mu.Unlock()
+	card := b.Add(Event{Role: "activity", Tool: "hark_live", Status: "running", Kind: "thinking", Account: tag,
 		Text: "Sent to Hark (" + title + ") · Hark is thinking…"})
 	sentAt := time.Now().Add(-10 * time.Second).UnixMilli()
 	go func() {

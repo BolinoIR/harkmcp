@@ -34,6 +34,7 @@ type Event struct {
 	Shell      string       `json:"shell,omitempty"`
 	ReadByHark bool         `json:"read_by_hark,omitempty"`
 	Files      []Attachment `json:"files,omitempty"`
+	Account    string       `json:"account,omitempty"` // which Hark account, when more than one is linked
 }
 
 type Bridge struct {

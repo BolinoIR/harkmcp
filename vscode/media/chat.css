@@ -396,3 +396,11 @@ textarea::placeholder { color: var(--muted); }
 .wsctx.on .sw { background: var(--accent); }
 .wsctx.on .sw::after { transform: translateX(10px); }
 .wsctx .err { color: var(--err); }
+
+/* account tags (several Hark accounts linked) */
+.acct-tag { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 7px 0 2px; border-radius: 99px; font: 500 10.5px var(--sans);
+  color: var(--ac); background: color-mix(in srgb, var(--ac) 13%, transparent); border: 1px solid color-mix(in srgb, var(--ac) 35%, transparent);
+  max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
+.acct-tag i { font-style: normal; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; font-size: 9px; font-weight: 600;
+  background: var(--ac); color: #0b0d12; flex: none; }
+.user .meta .acct-tag { margin-right: 2px; }

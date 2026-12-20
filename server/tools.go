@@ -181,7 +181,7 @@ func (a *App) addChatTools() {
 			if kind == "" {
 				kind = "info"
 			}
-			ev := a.bridge.Add(Event{Role: "hark", Text: in.Text, Kind: kind})
+			ev := a.bridge.Add(Event{Role: "hark", Text: in.Text, Kind: kind, Account: a.hark.AccountTag(true)})
 			return map[string]any{"sent": true, "id": ev.ID, "vscode_connected": a.bridge.ExtensionConnected()}, nil
 		})
 	addTool(a, "get_user_messages", "Messages the user wrote to you in the VS Code Hark chat that you have not read yet.", permRead,
