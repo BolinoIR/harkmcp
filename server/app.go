@@ -170,7 +170,9 @@ func (a *App) routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"name": name, "events": evs})
 	}))
 	mux.HandleFunc("POST /bridge/new", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"archived": b.NewConversation()})
+		archived := b.NewConversation()
+		a.hark.ConversationChanged()
+		writeJSON(w, 200, map[string]any{"archived": archived})
 	}))
 	mux.HandleFunc("POST /bridge/resume", a.bridgeAuth(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -182,6 +184,7 @@ func (a *App) routes() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
+		a.hark.ConversationChanged()
 		m := b.Meta()
 		writeJSON(w, 200, map[string]any{"ok": true, "archived": archived, "links": m.List(), "followed": a.hark.FollowLinks(m), "link": a.hark.ActiveLink()})
 	}))

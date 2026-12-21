@@ -75,7 +75,8 @@ type HarkLink struct {
 	kick chan struct{}
 
 	mu           sync.Mutex
-	notifiedUpTo int64 // last user-event seq already forwarded to Hark
+	notifiedUpTo int64  // last user-event seq already forwarded to Hark
+	notifiedEp   string // bridge epoch notifiedUpTo belongs to (seqs restart per local conversation)
 	lastSent     time.Time
 	lastError    string
 	info         map[string]*AccountInfo // by account id
@@ -90,13 +91,38 @@ func newHarkLink(a *App) *HarkLink {
 	h := &HarkLink{app: a, kick: make(chan struct{}, 1), info: map[string]*AccountInfo{}}
 	// Don't forward what was written before this start.
 	a.bridge.mu.Lock()
-	for _, e := range a.bridge.events {
-		if e.Role == "user" && e.Seq > h.notifiedUpTo {
-			h.notifiedUpTo = e.Seq
-		}
-	}
+	h.notifiedUpTo, h.notifiedEp = lastUserSeq(a.bridge.events), a.bridge.epoch
 	a.bridge.mu.Unlock()
 	return h
+}
+
+func lastUserSeq(evs []*Event) int64 {
+	var n int64
+	for _, e := range evs {
+		if e.Role == "user" && e.Seq > n {
+			n = e.Seq
+		}
+	}
+	return n
+}
+
+// ConversationChanged re-bases the forwarding cursor when the live local
+// conversation changes. Event seqs restart at 1 in every local conversation, so
+// a cursor left over from the previous one would swallow the new chat's first
+// messages (they were never sent to Hark). A new chat starts from 0; a resumed
+// one skips what it already holds.
+func (h *HarkLink) ConversationChanged() {
+	b := h.app.bridge
+	b.mu.Lock()
+	up, ep := lastUserSeq(b.events), b.epoch
+	b.mu.Unlock()
+	h.mu.Lock()
+	h.notifiedUpTo, h.notifiedEp = up, ep
+	if h.watchCancel != nil {
+		h.watchCancel()
+		h.watchCancel = nil
+	}
+	h.mu.Unlock()
 }
 
 // ---------------------------------------------------------------- accounts
@@ -436,6 +462,11 @@ func (h *HarkLink) forward(ctx context.Context) {
 	var files []Attachment
 	var last int64
 	h.mu.Lock()
+	if h.notifiedEp != b.epoch {
+		// The live conversation changed without ConversationChanged (safety net):
+		// everything the user wrote in it since is new.
+		h.notifiedUpTo, h.notifiedEp = 0, b.epoch
+	}
 	from := h.notifiedUpTo
 	h.mu.Unlock()
 	for _, e := range b.events {
