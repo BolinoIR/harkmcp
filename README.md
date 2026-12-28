@@ -1,6 +1,6 @@
 # harkmcp
 
-**Let [Hark](https://hark.com) reach your Windows PC remotely — and watch everything it does in a VS Code chat.**
+**Let [Hark](https://hark.com) reach your PC remotely — and watch everything it does in a VS Code chat.**
 
 `harkmcp.exe` is a small, headless MCP server (one Go binary, nothing to install). It opens a Cloudflare tunnel with `cloudflared`, so Hark can call it from anywhere with a bearer token. The VS Code extension starts it, and shows Hark's messages and every command it runs as a live, saved conversation you can reply in.
 
